@@ -296,6 +296,43 @@ test('redacts doubly and triply escaped nested JSON sensitive values', () => {
   }
 });
 
+test('redacts escaped nested JSON containing escaped whitespace around colons', () => {
+  const secret = 'x-secret-value';
+  const inner = `{"authorization"\n:\t"${secret}","x-test-header"\r\n:\n"${secret}","safe":"keep-me"}`;
+
+  for (const depth of [1, 2, 3]) {
+    let serialized = inner;
+    for (let layer = 0; layer < depth; layer += 1) {
+      serialized = JSON.stringify({ error: serialized });
+    }
+
+    const redacted = redactSensitiveText(serialized);
+    assert.equal(redacted.includes(secret), false);
+    assert.equal(redacted.includes('keep-me'), true);
+
+    let decoded: unknown = JSON.parse(redacted);
+    for (let layer = 0; layer < depth; layer += 1) {
+      decoded = JSON.parse((decoded as { error: string }).error);
+    }
+    assert.deepEqual(decoded, {
+      authorization: REDACTED_VALUE,
+      'x-test-header': REDACTED_VALUE,
+      safe: 'keep-me',
+    });
+  }
+});
+
+test('fails closed when quoted sensitive JSON values are truncated without closing quotes', () => {
+  const truncated = '{"authorization":"unterminated-secret';
+  const redacted = redactSensitiveText(truncated);
+  assert.equal(redacted.includes('unterminated-secret'), false);
+  assert.equal(redacted, `{"authorization":"${REDACTED_VALUE}`);
+
+  const truncatedNested = '{"error":"{\\"x-test-header\\":\\"unterminated-nested-secret"}';
+  const redactedNested = redactSensitiveText(truncatedNested);
+  assert.equal(redactedNested.includes('unterminated-nested-secret'), false);
+});
+
 test('redacts exact extra secrets first and ignores empty secrets', () => {
   assert.equal(
     redactSensitiveText('alpha beta gamma beta', ['beta', '']),

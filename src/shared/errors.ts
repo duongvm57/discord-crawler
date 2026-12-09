@@ -29,10 +29,34 @@ function sensitiveKeyLengthAt(input: string, index: number): number | undefined 
   return end > index + 2 ? end - index : undefined;
 }
 
-function skipWhitespace(input: string, index: number): number {
+function skipWhitespace(input: string, index: number, level = 0): number {
   let cursor = index;
-  while (cursor < input.length && /\s/.test(input[cursor] as string)) {
-    cursor += 1;
+  const maxEscapedSlashes = level > 0 ? (level + 1) / 2 : 0;
+
+  while (cursor < input.length) {
+    if (/\s/.test(input[cursor] as string)) {
+      cursor += 1;
+      continue;
+    }
+
+    if (maxEscapedSlashes > 0 && input[cursor] === '\\') {
+      let slashEnd = cursor;
+      while (input[slashEnd] === '\\') {
+        slashEnd += 1;
+      }
+      const slashCount = slashEnd - cursor;
+      const escapedChar = input[slashEnd];
+      if (
+        slashCount <= maxEscapedSlashes
+        && (slashCount & (slashCount - 1)) === 0
+        && (escapedChar === 'n' || escapedChar === 'r' || escapedChar === 't')
+      ) {
+        cursor = slashEnd + 1;
+        continue;
+      }
+    }
+
+    break;
   }
   return cursor;
 }
@@ -235,12 +259,12 @@ function parseQuotedValueAfterKey(
   caches: Map<string, ValueCloseCache>,
   quoteIndexes: QuoteIndexes,
 ): QuotedValueMatch | undefined {
-  let cursor = skipWhitespace(input, afterKey);
+  let cursor = skipWhitespace(input, afterKey, level);
   const separator = input[cursor];
   if (separator !== ':' && !(level === 0 && separator === '=')) {
     return undefined;
   }
-  cursor = skipWhitespace(input, cursor + 1);
+  cursor = skipWhitespace(input, cursor + 1, level);
 
   const opening = readOpeningValueQuote(input, cursor, level);
   if (opening === undefined) {
@@ -248,7 +272,13 @@ function parseQuotedValueAfterKey(
   }
 
   const close = scanValueClose(input, opening.valueStart, opening.quote, level, caches, quoteIndexes);
-  return close === undefined ? undefined : { valueStart: opening.valueStart, close };
+  if (close === undefined) {
+    return {
+      valueStart: opening.valueStart,
+      close: { delimiterStart: input.length, quoteEnd: input.length },
+    };
+  }
+  return { valueStart: opening.valueStart, close };
 }
 
 function parseQuotedSensitiveValue(
