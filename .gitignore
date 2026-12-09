@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Build output
+dist/
+*.tsbuildinfo
+
+# Logs & runtime artifacts
+*.log
+npm-debug.log*
+.local-checks/
+
+# Crawl outputs & checkpoints (never commit crawled Discord data)
+output/
+exports/
+.checkpoint.json
+
+# Environment & OS files
+.env
+.env.*
+.DS_Store
+Thumbs.db
