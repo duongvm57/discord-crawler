@@ -1,0 +1,27 @@
+{
+  "name": "discord-crawler",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "bin": {
+    "discord-crawler": "./src/cli/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --test \"tests/**/*.test.ts\""
+  },
+  "dependencies": {
+    "chrome-remote-interface": "0.34.0",
+    "commander": "15.1.0",
+    "p-limit": "7.3.3"
+  },
+  "devDependencies": {
+    "@types/chrome-remote-interface": "0.34.1",
+    "@types/node": "22.20.7",
+    "devtools-protocol": "0.0.1756183",
+    "typescript": "5.9.3"
+  }
+}
