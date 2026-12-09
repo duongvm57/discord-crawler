@@ -1,21 +1,21 @@
 ---
 name: how
-description: "Use for \"how does X work\", code walkthroughs before changing something, and placement / ownership / layering questions (\"where should this live\", \"which package owns this\", \"is this the right layer\"). Explains subsystem architecture, runtime flow, onboarding mental models. Use why for motivation."
+description: "Dùng cho câu hỏi 'X hoạt động thế nào', code walkthrough trước khi sửa, và câu hỏi về vị trí/ownership/layering ('đặt ở đâu', 'module nào sở hữu'). Giải thích kiến trúc subsystem và luồng chạy thực tế. Dùng why cho lý do thiết kế."
 disable-model-invocation: true
 ---
 
-# How
+# How (bản Paseo)
 
-Explore the codebase to answer "how does X work?" questions.
+Khám phá codebase để trả lời câu hỏi "X hoạt động thế nào?".
 
-If the scope is ambiguous, state your interpretation and explore. The user can redirect.
+Nếu phạm vi còn mơ hồ, nêu rõ cách hiểu của bạn rồi khám phá luôn để người dùng điều chỉnh nếu cần.
 
-## 1. Explain
+## 1. Giải thích
 
-Spawn one Task subagent with `subagent_type: generalPurpose` and `readonly: true` that explores and explains in one pass. Give it the user's question and this brief:
+Nếu phạm vi lớn hoặc dễ làm đầy context, spawn một worker read-only qua Paseo `create_agent` (cấm sửa file, dùng profile trong `AGENTS.md`), hoặc đọc trực tiếp nếu phạm vi hẹp. Brief cho worker:
 
-> You are writing an architectural explanation for a senior engineer. Explore the codebase and write an explanation that a senior engineer unfamiliar with this area could read and walk away with a solid mental model. They should understand the architecture well enough to start working in it confidently. You have read-only access to the codebase.
+> Bạn đang viết bản giải thích kiến trúc cho một kỹ sư senior chưa từng đọc vùng mã nguồn này. Khám phá codebase và trình bày rõ ràng để họ nắm được mental model vững chắc và có thể bắt tay vào sửa ngay một cách tự tin. Chỉ đọc, không sửa bất kỳ file nào.
 
-## 2. Present
+## 2. Trình bày
 
-Present the subagent's output. Light edits for clarity or context from the conversation are fine. Do not substantially rewrite it.
+Trình bày đầu ra rõ ràng kèm trích dẫn file/symbol thực tế; chỉ biên tập nhẹ để hợp ngữ cảnh hội thoại, không viết lại làm sai lệch dữ kiện.

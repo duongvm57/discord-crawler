@@ -1,18 +1,18 @@
 ---
 name: principle-subtract-before-you-add
-description: "Apply when sequencing an addition, refactor, or rewrite. Remove dead code, redundant validators, and stub references first, then build on the simpler base."
+description: "Áp dụng khi sắp xếp thứ tự bổ sung, refactor hoặc viết lại. Xóa dead code, validator dư thừa và tham chiếu rỗng trước, rồi mới xây trên nền đơn giản hơn."
 disable-model-invocation: true
 ---
 
 # Subtract Before You Add
 
-When evolving a system, remove complexity first, then build. Default to subtraction.
+Khi tiến hóa hệ thống, gỡ bỏ sự phức tạp trước rồi mới xây thêm. Mặc định ưu tiên cắt bỏ.
 
-Make simplification a continual investment. Leave the design slightly simpler and more capable behind the same or smaller surface than you found it.
+Coi đơn giản hóa là khoản đầu tư liên tục. Để lại thiết kế gọn hơn một chút nhưng có năng lực tương đương hoặc cao hơn sau cùng một bề mặt giao tiếp.
 
-- Sequence removal before construction
-- Cut before you polish (get to the minimum before investing in quality)
-- Design for observed usage, not speculative edge cases
-- No speculative validators, parsers, or guards beyond what the spec demands
-- Simplify prompts (remove redundant instructions, excessive templates)
-- When a reference has no novel content, delete it rather than leaving a stub
+- Xóa trước, xây sau.
+- Cắt gọn trước khi đánh bóng (đạt tối thiểu chạy tốt trước khi đầu tư tinh chỉnh).
+- Thiết kế cho nhu cầu quan sát được, không cho edge case suy đoán.
+- Không thêm validator, parser hay guard dự phòng ngoài phạm vi đặc tả.
+- Đơn giản hóa prompt (bỏ chỉ dẫn lặp, bỏ template cồng kềnh).
+- Khi một file tham chiếu không có nội dung mới, xóa hẳn thay vì để lại stub.

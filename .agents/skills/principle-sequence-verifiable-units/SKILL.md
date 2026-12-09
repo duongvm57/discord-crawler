@@ -1,13 +1,13 @@
 ---
 name: principle-sequence-verifiable-units
-description: "Apply to multi-step work (sweeps, migrations, runs of similar edits) and to how you stack commits and PRs. Break work into small units that each end in a verifiable state, check each before the next, and order delivery so the sequence proves itself to a reviewer."
+description: "Áp dụng cho công việc nhiều bước (sweeps, migrations, chuỗi chỉnh sửa tương tự) và cách xếp commit/PR. Chia việc thành các đơn vị nhỏ kết thúc bằng trạng thái verify được, kiểm tra từng đơn vị trước khi sang đơn vị sau."
 disable-model-invocation: true
 ---
 
 # Sequence work into verifiable units
 
-Order work as small units that each end in a state you can check, and do not advance until the current one is green.
+Sắp xếp công việc thành từng đơn vị nhỏ mà mỗi đơn vị kết thúc ở trạng thái có thể kiểm chứng, không đi tiếp cho tới khi đơn vị hiện tại xanh.
 
-In a sweep, migration, or run of similar edits, each unit is a bracket: known-good state, one change, run the check, proceed. Run the per-unit check even when a tool does the edits.
+Trong một đợt sweep, migration hay chuỗi sửa lặp, mỗi đơn vị là một khung khép kín: trạng thái chuẩn ban đầu -> một thay đổi -> chạy check -> đi tiếp. Vẫn chạy check cho từng đơn vị ngay cả khi chỉnh sửa do script thực hiện.
 
-Deliver in the order that proves the work: the failing test first, then the fix. The subtraction before the reshape. The baseline before the treatment. Each commit lands on its own.
+Giao hàng theo đúng thứ tự tự chứng minh với reviewer: failing test trước rồi mới tới bản sửa; bước xóa phần thừa trước bước đổi cấu trúc; baseline trước bản tối ưu. Mỗi commit tự đứng vững độc lập.

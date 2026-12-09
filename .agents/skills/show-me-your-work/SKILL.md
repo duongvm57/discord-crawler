@@ -1,82 +1,54 @@
 ---
 name: show-me-your-work
-description: "Keep a reviewable decision trail for long-running or unattended work: a TSV log with one row per decision (what, why, evidence, result). Local by default; commit it when a reviewer needs the trail to trust the result. Use for /show-me-your-work, autonomous or multi-phase runs, or work a human reviews after stepping away."
+description: "Giữ nhật ký quyết định có thể kiểm toán cho công việc dài hoặc chạy nền: một file TSV mỗi dòng là một quyết định (what, why, evidence, result). Mặc định giữ local; commit khi reviewer cần lần vết để tin kết quả. Dùng cho /show-me-your-work."
 disable-model-invocation: true
 ---
 
-# Show me your work
+# Show me your work (bản Paseo)
 
-Keep one canonical log.
+Giữ duy nhất một file log chuẩn (canonical log).
 
-## The format
+## Định dạng
 
-A single TSV file, one row per decision. Cells stay single-line. Evidence is a pointer, not prose.
+Một file TSV duy nhất, mỗi dòng một quyết định. Mỗi ô nằm gọn trên 1 dòng; cột `evidence` chỉ chứa đường dẫn/tham chiếu, không viết đoạn văn.
 
-Copy `references/decision-log-template.tsv` (the header row) to start a clean log. Columns:
+Sao chép dòng header từ `references/decision-log-template.tsv` để khởi tạo. Các cột:
 
-- **ts.** ISO8601 timestamp.
-- **phase.** The phase or workstream.
-- **decision.** What was chosen or done, one line.
-- **why.** The reason in plain words. If a principle drove it, say it plainly, not as a jargon tag.
-- **evidence.** A link or path that proves it: commit SHA, PR number, `file:line`, or an artifact, trace, or screenshot path. Never a paragraph.
-- **result.** The outcome or predicate state: `tests green`, `reverted`, `pixel-diff 0`, `INCONCLUSIVE`, `open`.
+- **ts:** ISO8601 timestamp.
+- **phase:** tên phase hoặc workstream.
+- **decision:** quyết định đã chọn hoặc việc đã làm, 1 dòng.
+- **why:** lý do bằng ngôn ngữ dễ hiểu, không gắn nhãn sáo rỗng.
+- **evidence:** con trỏ chứng minh (`commit SHA`, `file:line`, đường dẫn artifact/trace/screenshot). Không viết đoạn văn.
+- **result:** kết quả hoặc trạng thái predicate (`tests green`, `reverted`, `pixel-diff 0`, `INCONCLUSIVE`, `open`).
 
-An example, plain-spoken so a reviewer reads it at a glance.
+## Cách ghi một dòng
 
-```
-ts	phase	decision	why	evidence	result
-2026-05-24T09:02:00Z	frame	counted the work first, about 100 components and roughly 75 hours	wanted to know the size before starting a long run	commit 3a9f1c2	found 5 things to sort out before starting
-2026-05-24T09:40:00Z	harness	took screenshots of the old version before changing anything	so we can compare old against new and catch any visual change	scripts/snapshot.sh, baseline/	saved 120 reference screenshots
-2026-05-24T11:15:00Z	widget	moved the widget styles over without changing how it looks	keep the change small and the result identical	commit 7c21e0a, pixel-diff 0	looks identical, tests pass
-2026-05-24T12:30:00Z	widget	threw out a helper's work because its screenshots were blank	checked the real files instead of trusting its summary	worktree reset	reverted, tightened the instructions for next time
-```
+Viết như kể cho đồng đội nghe việc mình vừa làm (áp dụng **unslop**). Dùng script `scripts/log.sh <logfile> <phase> <decision> <why> <evidence> <result>` để tự gắn `ts`, tạo header lần đầu, loại tab/newline lạc và thoát ký tự đầu ô `=`, `+`, `-`, `@`.
 
-## Logging a row
+Chỉ ghi các điểm quyết định và checkpoint (chọn ngã rẽ, xong một đơn vị kèm kết quả verify, pivot/revert kèm trigger, blocker, sửa gate; với vòng lặp thì 1 dòng mỗi vòng). Bỏ qua thao tác vụn vặt hiển nhiên.
 
-Write each entry the way you'd tell a teammate what you did. Plain words, concrete actions, no AI speak or abstract jargon (the **unslop** skill applies to log text too).
+Khi một phiên mới hoặc agent thay thế tiếp nối log đã có dòng trước đó, dòng đầu tiên ghi phase `start` (nêu khoảng `ts` của phần trước và ID phiên hiện tại ở cột `evidence`). Chỉ dùng phase `start` cho mục đích này.
 
-Use the helper `scripts/log.sh <logfile> <phase> <decision> <why> <evidence> <result>`. It stamps `ts`, writes the header on first use, strips stray tabs/newlines, and prefixes any cell starting with `=`, `+`, `-`, or `@` with a single quote. A bare `printf` appending a row works too, but mind those same bytes if cells come from generated or user-supplied text.
+## Vị trí lưu
 
-Log decision points and checkpoints, not every action: a fork chosen, a unit completed with its verification result, a pivot or revert with its trigger, a blocker surfaced, a gate fixed. For loop runs, one row per iteration. Skip the trivial and self-evident.
+Mặc định giữ local (không commit) tại `decisions.tsv` hoặc `.audit/<task-slug>.tsv`. Chỉ commit khi công việc đủ lớn để reviewer cần xem toàn bộ vết quyết định.
 
-A run is one agent conversation, including its later turns and any summary of it. A pickup, a replacement agent, or a new chat starts a new run. When a run adds to a log that already has rows, its first row has phase `start`, and so does its first row after another run's `start` row. So a run that comes back to a log in a later turn first reads the log's last rows to see whether another run wrote since. A `start` row names the `ts` range of the rows before it that this run did not write, and its evidence names this run, such as its agent id. Use phase `start` for nothing else.
+## Quy tắc
 
-## Where it lives
+- **Append-only:** quyết định sai được ghi đè bằng một dòng mới bổ sung sau, tuyệt đối không sửa hay xóa lịch sử cũ.
+- Ưu tiên bằng chứng sinh bởi script có thể chạy lại (**principle-encode-lessons-in-structure**).
 
-By default the log is a working artifact, not committed. Keep it at `decisions.tsv` in the work dir, or `.audit/<task-slug>.tsv` when several efforts run at once, and leave it out of git.
+## Kiểm toán log đối chiếu với lịch sử phiên
 
-Commit it only when the work is ambitious enough that a reviewer needs the trail to trust the result.
+Trước khi bàn giao, đối chiếu các dòng do phiên này ghi với lịch sử hoạt động thực tế (Paseo `get_agent_activity` và transcript workspace hiện tại):
+- Mọi dòng phải khớp một quyết định hoặc hành động có thật.
+- Mọi `evidence` phải trỏ tới thứ tồn tại và chứng minh đúng tuyên bố.
+- Mọi ngã rẽ, pivot hoặc hướng bị hủy mà chưa được ghi phải bổ sung thêm dòng mới.
 
-## Rules
+Sửa log bằng cách thêm dòng thay thế (supersede), không xóa hay sửa dòng cũ.
 
-- Append-only. A wrong call gets a new row that supersedes it. Never edit or delete history.
-- Prefer evidence produced by committed scripts over hand-made one-offs (the **encode-lessons-in-structure** principle skill).
+## Review độc lập nhật ký quyết định
 
-## Audit the log against the transcript
+Trước khi bàn giao công việc lớn, spawn một reviewer read-only fresh-context qua Paseo để rà log + lịch sử chạy nhằm gắn cờ: quyết định thiếu bằng chứng, bước verify bị bỏ qua hoặc tự nhận không có proof, lựa chọn rủi ro (làm sớm, phình scope, che triệu chứng), và khoảng trống người dùng dễ bỏ sót.
 
-At the end of the run, before handing back, check the log told the truth. Read this run's transcript under the active workspace's `agent-transcripts/` directory (the system prompt names the path). Don't glob across `~/.cursor/projects/*/`. That reads unrelated private chats. Walk this run's rows against what actually happened. Each stretch of them begins at one of this run's `start` rows, or at the first row if this run created the log, and ends at the next `start` row of another run:
-
-- Check that every row maps to a real decision or action.
-- Check that each row's evidence resolves and shows what the row claims.
-- A fork, pivot, or abandoned approach that shaped the work but isn't logged is a gap. Add it.
-
-Correct the log, not the story. The audit never edits or removes a row, even an invented one. When a row records neither a real decision nor a real action, or its claim or evidence is wrong, add a row that supersedes it with what actually happened and a pointer that resolves. This audit does not check rows outside this run's stretches. If this run's own work shows one of them is wrong, supersede it like any wrong call.
-
-## Cross-model review of the trail
-
-Before handing back, spawn a subagent on another vendor's model than the one that did the work. Self-review is not a substitute. The subagent reads the audit trail and the run's transcript, then flags what the user should pay attention to. Not a redo of the work, a scan for what's suboptimal or risky. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill.
-
-- Decisions logged with weak or absent evidence.
-- Verification steps skipped or claimed without proof in the transcript.
-- Choices that look risky in hindsight (premature, scope-creeping, papering over a symptom).
-- Gaps the user would otherwise miss on a casual skim.
-
-Every reply for a run that produced a trail ends with an "Attention" section. Lead with the reviewer's model on its own line (`reviewed by <model>`), then list each flag pointing to specific rows or moments. "No flags" is a valid value. The model name is not.
-
-## Reviewing the trail
-
-Read top to bottom, follow the evidence pointers, spot-check. GitHub renders a committed TSV as a table. `column -s$'\t' -t decisions.tsv` renders it in a terminal.
-
-## Composing this skill
-
-Other skills route their audit trail here instead of inventing one. Reference it by name and let it own the format. Don't restate the columns.
+Kết thúc báo cáo bằng mục **Attention** ghi rõ agent/profile đã review (`reviewed by <profile/agent>`) và danh sách các cờ (hoặc `No flags`).

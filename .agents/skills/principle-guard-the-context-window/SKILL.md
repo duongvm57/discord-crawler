@@ -1,12 +1,12 @@
 ---
 name: principle-guard-the-context-window
-description: "Apply when context is filling up: large outputs, long files, repeated reads, fan-out planning. Route bulk to subagents; keep summaries in the main thread, not raw payloads."
+description: "Áp dụng khi context bắt đầu đầy do output dài, file lớn, đọc lặp hoặc fan-out. Đẩy khối lượng xử lý lớn cho worker; chỉ giữ tóm tắt ở luồng chính, không dán raw payloads."
 disable-model-invocation: true
 ---
 
 # Guard the Context Window
 
-**Why:** Context overflow degrades reasoning quality, creates compression artifacts, and halts progress.
+**Lý do:** Tràn context window làm suy giảm chất lượng suy luận, sinh lỗi nén (compression artifacts) và làm chậm hoặc đứng tiến độ.
 
-**Pattern:**
-- **Size phases and cap scope.** Limit files per phase, set turn budgets, account for mechanism costs.
+**Cách áp dụng:**
+- **Giới hạn kích thước từng phase và scope.** Giới hạn số file mỗi phase, đặt ngân sách lượt xử lý, và đẩy việc đọc/parse dữ liệu cồng kềnh sang worker độc lập.

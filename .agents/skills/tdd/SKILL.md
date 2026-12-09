@@ -1,42 +1,37 @@
 ---
 name: tdd
-description: "Use only when the user explicitly asks for TDD, a failing test, or a regression test, OR when the bug has an obvious cheap local test target. Skip when the test path is unclear, expensive, integration-heavy, or not requested."
+description: "Chỉ dùng khi người dùng yêu cầu TDD, failing test hoặc regression test, HOẶC khi bug có đường test local rõ ràng và rẻ. Bỏ qua khi đường test mơ hồ, đắt đỏ, phụ thuộc integration nặng hoặc không được yêu cầu."
 disable-model-invocation: true
 ---
 
 # TDD Bug Fix
 
-When fixing a bug with a clear, cheap test path, make the broken behavior executable before changing production code. The goal is a focused regression test that fails before the fix and passes after it.
+Khi sửa một bug có đường test rõ ràng và chi phí thấp, biến hành vi lỗi thành bài test chạy được trước khi sửa production code. Mục tiêu là một regression test tập trung: fail trước khi sửa và pass sau khi sửa.
 
-Do not force a test when it would be impractical. If the available test would require broad harness setup, brittle mocks, slow end-to-end infrastructure, production-only state, vague reproduction steps, or large unrelated fixture churn, skip adding a new test and use the closest useful verification instead.
+Không ép viết test khi bất khả thi hoặc quá cồng kềnh (cần dựng harness lớn, mock mong manh, hạ tầng e2e chậm, state chỉ có trên prod hoặc bước tái hiện mơ hồ) -> thay bằng hình thức kiểm chứng thực tế gần nhất.
 
-## Workflow
+## Quy trình
 
-1. **Understand the bug.** Identify the intended behavior, current behavior, affected path, and smallest observable reproduction.
-2. **Choose the narrowest executable check.** Prefer the closest unit, component, integration, or regression test already used for that codepath. If no practical test path is obvious, do not create one from scratch just to satisfy the workflow.
-3. **Write the failing test first.** Add the smallest focused test that would have caught the bug. The test should encode intended behavior, not mirror the current implementation.
-4. **Run the new test before fixing.** Confirm it fails for the intended reason. If it passes or fails for an unrelated reason, correct the test or reproduction before editing the implementation.
-5. **Fix the bug.** Make the smallest production change that satisfies the intended behavior while preserving nearby contracts.
-6. **Rerun the regression test.** Confirm the test now passes.
+1. **Hiểu rõ bug:** xác định hành vi mong muốn, hành vi hiện tại, codepath bị ảnh hưởng và cách tái hiện nhỏ nhất quan sát được.
+2. **Chọn check thực thi hẹp nhất:** ưu tiên unit, component, integration hoặc regression test sẵn có gần codepath đó nhất.
+3. **Viết failing test trước:** thêm test nhỏ, tập trung, mã hóa hành vi kỳ vọng (không sao chép chi tiết triển khai hiện tại).
+4. **Chạy test mới trước khi sửa:** xác nhận test fail đúng vì nguyên nhân bug. Nếu pass ngay hoặc fail vì lý do khác, sửa lại test/repro trước khi đụng production code.
+5. **Sửa bug:** thực hiện thay đổi nhỏ nhất đáp ứng hành vi mong muốn và giữ nguyên các contract lân cận.
+6. **Chạy lại regression test:** xác nhận test chuyển sang pass.
 
-## If a Failing Test Is Impractical
+## Khi viết failing test không khả thi
 
-Use the closest executable regression check instead: a targeted script, manual reproduction command, browser automation, snapshot comparison, log assertion, or focused integration check.
+Dùng regression check thực thi gần nhất: script tái hiện nhắm đúng mục tiêu, lệnh CLI repro, tự động hóa trình duyệt, so sánh snapshot, kiểm tra log hoặc integration check hẹp.
 
-Prefer no new test over a bad test. A bad test is one that mostly tests mocks, encodes current implementation details, depends on timing or unrelated global state, needs expensive infrastructure for a small fix, or would be deleted immediately after proving the fix.
+Thà không thêm test còn hơn thêm test xấu (test chủ yếu assert mock, khóa chặt implementation details, phụ thuộc timing/global state, hoặc phải xóa ngay sau khi sửa xong).
 
-## Guardrails
+## Ràng buộc (Guardrails)
 
-- Do not change tests merely to match a wrong implementation.
-- Do not weaken existing assertions unless the expected behavior has genuinely changed and the reason is clear.
-- Keep the regression test focused on the bug. Avoid broad fixture churn or unrelated coverage expansion.
-- If the bug is flaky, make the test deterministic where possible and document the signal being locked down.
-- If the bug exposes a broader class of failures, first land the focused regression path, then consider additional sibling coverage.
+- Không sửa test chỉ để khớp với implementation sai.
+- Không làm yếu assertion hiện có trừ khi hành vi kỳ vọng thực sự thay đổi có lý do rõ ràng.
+- Giữ regression test tập trung đúng bug, tránh xáo trộn fixture không liên quan.
+- Nếu bug bị flaky, làm cho test deterministic tối đa và ghi rõ tín hiệu đang khóa.
 
-## Final Response
+## Báo cáo cuối
 
-Report the evidence, not just the outcome:
-
-- Name the failing-before test or executable check and the failure it produced.
-- Name the passing-after test run and any nearby validation performed.
-- If failing-before evidence could not be demonstrated, state why and describe the closest regression check used instead.
+Báo cáo bằng chứng thực tế chứ không chỉ kết quả: tên failing-before test/check và lỗi nó in ra, kết quả passing-after test và các kiểm tra lân cận; nếu không thể dựng failing-before test thì nêu lý do và mô tả check thay thế đã dùng.

@@ -1,21 +1,20 @@
 ### Feature
 
-**You own the design. Plan, review, verify.** Delegate implementation. Stay in the lead.
+**Bạn sở hữu thiết kế. Lên kế hoạch, review, verify.** Ủy quyền triển khai code cho worker qua Paseo. Giữ vai trò điều phối.
 
-1. Trace the affected subsystem.
-2. `architect` for the shape.
-3. Write the throughput checkpoint as four todo items. A dimension that genuinely does not apply (single file, no fan-out) keeps its item with `n/a: <reason>` rather than being dropped:
-   - **Blocking first steps.** Gates run before fan-out.
-   - **Independent workstreams.** Disjoint files, services, or layers parallelize. Shared writes serialize.
-   - **Shared mutable state.** Default to splitting the target (the **separate-before-serializing-shared-state** principle skill). Serialize only for real invariants.
-   - **Smallest safe decomposition.** If one worker is best, name why.
-4. Delegate code-writing to a subagent using your configured feature model (default `claude-opus-5-5-xhigh-fast`) with a specific scope (file paths, named data shape and its organizing structure per **principle-model-the-domain**, a state machine over scattered booleans, a table/registry over branching, a typed model over repeated shape assumptions, chosen before the delegate writes logic, and success criteria). Pick each subagent's reasoning level for the job, per the Subagents section. When the implementation admits multiple valid shapes (error handling, abstraction layer, test structure), delegate via the **arena** skill instead so the runners surface the alternatives and the cross-judge guards the pick. Mandatory: no skip-with-reason escape, and Laziness Protocol does not override it (the gain is review separation, not lines saved). A subagent forbidden to spawn satisfies this by owning the diff directly with the same review separation. No "standing by" reply that waits on a nested agent. Surgical edits, re-ground against the source for upstream-derived files. Port shared-primitive improvements to all consumers and verify each. Commit liberally.
-5. Verify on the matching surface. "Inconclusive" or wrong-surface is not a pass. Flag it.
-6. Rebase into small, ordered commits. Stack follow-ups.
-   Use the **sequence-verifiable-units** principle skill, building, verifying, and committing each small unit before the next.
-7. If the design is contested, `interrogate` before shipping.
-8. Run **Opening a PR**.
+1. Lần theo subsystem bị ảnh hưởng.
+2. Dùng **architect** để chốt cấu trúc (data shape, ranh giới module, signature).
+3. Viết throughput checkpoint dưới dạng 4 mục todo. Nếu một chiều thực sự không áp dụng (chỉ 1 file, không fan-out), vẫn giữ mục đó với `n/a: <lý do>` thay vì bỏ qua:
+   - **Blocking first steps.** Các bước chặn buộc phải xong trước khi fan-out.
+   - **Independent workstreams.** Các file, service hoặc layer tách biệt chạy song song; phần ghi chung chạy tuần tự.
+   - **Shared mutable state.** Mặc định tách target ghi (theo **principle-separate-before-serializing-shared-state**); chỉ serialize khi đó là invariant thực sự.
+   - **Smallest safe decomposition.** Nếu 1 worker là tốt nhất, nêu rõ lý do.
+4. Ủy quyền viết code cho worker Paseo (theo profile chốt trong `AGENTS.md`, mỗi worker một Git worktree riêng qua `create_workspace`) với scope cụ thể: danh sách đường dẫn file, data shape và cấu trúc tổ chức theo **principle-model-the-domain** (state machine thay cho nhiều boolean rời rạc, table/registry thay cho nhánh rẽ dài, typed model thay cho giả định lặp lại), và tiêu chí nghiệm thu. Khi bài toán cho phép nhiều thiết kế hợp lệ (error handling, abstraction layer, cấu trúc test), dùng **arena** để so sánh phương án. Bước ủy quyền là bắt buộc (không dùng Laziness Protocol để tự viết thay, vì lợi ích chính là tách biệt giữa người viết và người review). Sửa đổi gọn có mục tiêu, commit theo từng mốc rõ ràng.
+5. Verify trên đúng bề mặt chạy thật. Kết quả "inconclusive" hoặc verify sai bề mặt không phải là pass.
+6. Sắp xếp lại thành các commit nhỏ có thứ tự theo **principle-sequence-verifiable-units**, kiểm chứng từng đơn vị trước khi sang đơn vị kế tiếp.
+7. Nếu thiết kế còn tranh cãi hoặc có rủi ro cao, chạy **interrogate** (hoặc fresh-context review) trước khi merge.
+8. Chạy **Opening a PR** (hoặc hoàn tất quy trình review và merge local vào `main`).
 
-Code-coupled work (one feature, one migration) goes to a single owner with the checkpoint inline. That owner fans out internally after the blocking phase. Parent-level fan-out is for slices that produce independent artifacts (audits, cross-subsystem investigations, competing experiments). Rewrite the checkpoint at phase boundaries. Spawn a fresh owner rather than chaining interrupts.
+Công việc gắn chặt với nhau (một tính năng đơn lẻ, một migration) giao cho một owner duy nhất kèm checkpoint inline. Fan-out ở tầng Lead dành cho các slice tạo ra artifact độc lập hoặc ranh giới file hoàn toàn tách biệt. Cập nhật checkpoint ở ranh giới mỗi phase. Ưu tiên spawn worker fresh-context thay vì nối interrupt dây chuyền.
 
-**Reply:** what you built, what you chose and why, the throughput checkpoint, open decisions. Tables for design alternatives.
+**Báo cáo:** những gì đã xây dựng, lựa chọn đã chốt và lý do, throughput checkpoint, các quyết định còn mở. Dùng bảng khi so sánh các phương án thiết kế.

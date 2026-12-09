@@ -1,16 +1,16 @@
 ---
 name: principle-test-behavior-not-implementation
-description: "Apply when you write, change, or keep a test. Assert what the code's users can observe, so that the test fails when that behavior breaks and keeps passing when only the internals change."
+description: "Áp dụng khi viết, sửa hoặc giữ một test. Assert những gì người dùng của đoạn code quan sát được để test fail khi hành vi vỡ và vẫn pass khi chỉ nội bộ thay đổi."
 disable-model-invocation: true
 ---
 
 # Test Behavior, Not Implementation
 
-A test is a claim about what users of the code can observe through its interface: return values, errors, state they can read back, and effects on outside systems. Private helpers, internal call order, and intermediate data are implementation.
+Một test là một khẳng định về những gì người dùng đoạn code quan sát được qua public interface: giá trị trả về, lỗi ném ra, state đọc lại được, và tác động lên hệ thống bên ngoài. Private helpers, thứ tự gọi nội bộ và dữ liệu trung gian là chi tiết triển khai.
 
-Judge each test against two imagined edits:
+Đánh giá mỗi test bằng hai phép sửa tưởng tượng:
 
-- **Break the behavior** (a wrong value, a skipped or doubled effect). If the test still passes, it proves nothing. The usual causes are a loose assertion, an expected value computed by the code under test, and an assertion on data the test built itself.
-- **Change the internals** and keep every observable result. If the test fails, it is pinned to the implementation.
+- **Làm hỏng hành vi** (sai giá trị, bỏ qua hoặc lặp đôi side effect). Nếu test vẫn pass, nó không chứng minh được gì. Nguyên nhân thường gặp: assertion quá lỏng, giá trị kỳ vọng được tính bằng chính code đang test, hoặc assert trên dữ liệu do test tự dựng.
+- **Đổi chi tiết triển khai bên trong** nhưng giữ nguyên mọi kết quả quan sát được. Nếu test fail, nó đang bị ghim chặt vào implementation.
 
-Keep a test that catches the first edit and survives the second. Rewrite or delete the rest. Drive the code through its public interface with a concrete input, and derive the expected value from the requirement. What an external service receives is behavior. A call to an internal helper is not. Pair "this never happens" with a case where it does happen. Assert the error type that callers branch on, not the message.
+Chỉ giữ test bắt được phép sửa thứ nhất và sống sót qua phép sửa thứ hai; viết lại hoặc xóa phần còn lại. Chạy code qua public interface với input cụ thể, suy ra giá trị kỳ vọng từ yêu cầu. Dữ liệu gửi tới service bên ngoài là behavior; lời gọi một helper nội bộ không phải. Luôn ghép cặp ca "không bao giờ xảy ra" với ca thực sự xảy ra. Assert loại error mà caller rẽ nhánh theo, không assert câu chữ message vụn vặt.

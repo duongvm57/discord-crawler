@@ -1,50 +1,46 @@
 ---
 name: blast-radius
-description: "Find what a change could break somewhere else before it ships, beyond the diff, and prove the one fact it's safe because of by running real code instead of writing it up. Use for 'blast radius of X', 'what could this break', or reviewing a small diff you don't trust."
+description: "Tìm mọi điểm ngoài diff mà một thay đổi có thể làm vỡ trước khi ship, và chứng minh điểm an toàn cốt lõi bằng cách chạy code thật thay vì chỉ viết phân tích. Dùng cho 'blast radius of X', 'what could this break', hoặc review một diff nhỏ chưa yên tâm."
 disable-model-invocation: true
 ---
 
 # Blast radius
 
-Find what a change breaks somewhere else, before it ships. Use for "blast radius of X", "what could this break", or reviewing a small diff you don't trust yet.
+Tìm xem một thay đổi có thể làm vỡ chỗ nào khác trước khi ship. Đi cặp với `how` (code làm gì) và `why` (vì sao viết vậy): `blast-radius` trả lời nó làm hỏng gì ở nơi khác.
 
-Companion to `how` and `why`. `how` tells you what the code does. `why` tells you why it's shaped that way. Blast radius tells you what it breaks somewhere else.
+Liệt kê caller không phải là xong vì grep làm việc đó trong 1 giây. Nhiệm vụ thật là tìm những chỗ vỡ mà grep không thấy.
 
-Listing the callers is not the job. The agent can grep those in a second. The job is the breakage grep won't show you.
+## Đừng tin bài phân tích do chính mình viết
 
-## Don't trust your own writeup
+Một bài viết blast-radius nghe có lý nhưng không chạy kiểm chứng là vô giá trị. Tìm 1 đến 2 sự thật sống còn quyết định tính an toàn của thay đổi và chứng minh chúng bằng cách chạy code thật.
 
-A blast-radius writeup that sounds right is worthless. It reads as convincing whether or not it's true. So don't hand back the writeup. Find the one or two facts the whole thing depends on and prove them by running code.
+### Thang đo mức độ chắc chắn
 
-### How sure are you
+Với mỗi sự thật quyết định tính an toàn, đẩy xuống bậc thấp nhất có thể với chi phí hợp lý và ghi rõ bạn dừng ở bậc nào:
 
-For each fact the change's safety depends on, get it as far down this list as is cheap, and say where it stopped.
+1. Bạn chỉ nói miệng (vô giá trị nếu đứng một mình).
+2. Bạn chỉ ra đúng dòng (`file:line` hoặc source của thư viện).
+3. Bạn lần theo từng bước ca lỗi và chứng minh luồng thực thi không đi tới đó.
+4. Bạn chạy thật một script hoặc test gọi vào code thật và sẽ fail rõ ràng nếu bạn sai.
+5. Bạn reproduce trực tiếp trong ứng dụng đang chạy.
 
-1. You said so. Worthless on its own.
-2. You pointed at the line. A real `file:line`, or the library's own source.
-3. You showed the bad case can't happen. You walked the failure step by step and it doesn't reach.
-4. You ran it. A script or test that calls the real code and fails loud if you're wrong.
-5. You reproduced it in the running app.
+Bậc 4 thường chỉ cần một script nhỏ import đúng thư viện dự án dùng và gọi thẳng hàm đang lo ngại.
 
-Step 4 is usually one small script that imports the same library the app ships and calls the exact function you're worried about.
+## Các bước
 
-## Steps
+1. Đọc kỹ thay đổi: diff, các symbol thêm/sửa/xóa và hành vi khác đi kể cả phần diff không nói thẳng.
+2. Tìm **một sự thật cốt lõi giúp thay đổi an toàn** (ví dụ "hàm này chỉ xóa cache entry đã hết hạn"). Nếu sự thật đó đứng vững, phần lớn ca rủi ro tự động được giải tỏa.
+3. Nhìn vượt qua giới hạn của grep: đọc mã nguồn thư viện đang gọi, kiểm tra version ghim và patch cục bộ, kiểm tra thứ tự thực thi (microtask, teardown, cleanup), và những thứ tìm kiếm symbol không thấy (schema JSON trả về, cột DB, wire format, file checkpoint, feature flag, caller cách 3 bước).
+4. Đánh giá trung thực từng rủi ro: xác suất xảy ra và mức thiệt hại thực tế. Tách riêng rủi ro đã xác nhận và các nhánh đã kiểm tra là an toàn. Luôn dẫn `file:line` có thật, tuyệt đối không bịa caller hay API.
+5. Chứng minh sự thật cốt lõi bằng cách viết và chạy script/test trên code thật, dán kết quả chạy thực.
+6. Với thay đổi lớn hoặc lan rộng, chạy qua **arena** để nhiều luồng độc lập cùng soi bug.
 
-1. Read the change. The diff, the symbols it adds, changes, and deletes, and what it now does differently, including the part the diff doesn't spell out. Pull the PR and its commits.
-2. Find the one fact it's safe because of. Most changes that look risky are safe because of a single fact, like "this call only drops already-dead cache entries and does nothing else". Find that fact. If it holds, most risky cases are cleared at once. Spend your time here, not on a long list of maybes.
-3. Look where grep stops. Read the source of the library you call, and check its pinned version and any local patch. Work out when things run: microtasks, unmount and teardown, Solid versus React. Follow what a symbol search misses: the JSON an API returns, a DB column, a wire format, another language reading the same bytes, a feature flag, code three hops downstream.
-4. Be honest about each risk. Give it a real chance of happening and a real cost if it does. Keep the risks you confirmed. List the ones you checked and cleared separately. Cite a real `file:line`, a search that finds nothing is still an answer, and never make up a caller or an API.
-5. Prove the one fact. Write a script or test that runs the real code, run it, and paste what happened.
-6. For a big or wide change, run it as an `arena`. Ask more than one model the same question and merge the answers. Different models catch different real bugs.
+## Cấu trúc báo cáo
 
-## What to hand back
+- **Thay đổi làm gì:** cả phần hiển nhiên lẫn phần ẩn.
+- **Sự thật cốt lõi giúp nó an toàn:** phát biểu rõ, ghi bậc kiểm chứng đạt được và đính kèm bằng chứng (hoặc ghi rõ `unproven`).
+- **Rủi ro:** cách nó vỡ, `file:line`, xác suất/mức nghiêm trọng, cách kiểm tra, bằng chứng cho rủi ro lớn.
+- **Đã loại trừ (Cleared):** những gì đã kiểm tra và lý do an toàn.
+- **Trước khi merge:** test hoặc repro rẻ nhất bắt được bug thật, kèm script bạn vừa viết.
 
-- **What it does.** What changed, including the part that isn't obvious.
-- **The one fact it's safe because of.** State it, say which step you got it to, and show the proof. If you couldn't prove it, write unproven.
-- **Risks.** Each names how it breaks, the `file:line`, how likely and how bad, and how to check. Paste the proof for the ones that matter.
-- **Cleared.** What you checked and why it's fine.
-- **Before you merge.** The cheapest test or repro that catches the real bug, including the script you wrote.
-
-Write it through `unslop`, cite real code, and strip anything private before it goes anywhere public.
-
-**Reply:** the writeup above, with the one safety fact either proven or marked unproven.
+Áp dụng **unslop** cho văn bản trả về và bỏ thông tin nhạy cảm trước khi chia sẻ.

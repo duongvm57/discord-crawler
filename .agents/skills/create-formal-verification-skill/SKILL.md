@@ -1,43 +1,46 @@
 ---
 name: create-formal-verification-skill
-description: "Generate a project-local skill that formally verifies the code where a bug costs the most and tests reach the least, in any language, with whichever verification tool fits. Use for /create-formal-verification-skill, \"model-check this race\", \"prove this invariant\", or when concurrency, retries, state machines, parsers, or unsafe code need more than tests."
+description: "Tạo một project-local skill để kiểm chứng hình thức (formal verification) phần code có chi phí lỗi cao nhất mà test thông thường khó chạm tới (concurrency, retries, state machines, parsers, unsafe code). Dùng cho /create-formal-verification-skill, 'model-check this race', 'prove this invariant'."
 disable-model-invocation: true
 ---
 
 # Create a formal verification skill
 
-A test checks the cases that someone thought to write. Formal verification checks every case in a stated scope: every order of steps in a model, every input up to a bound, or every input. This skill finds the part of the repo where that matters most, verifies one property of it, and leaves a project-local skill that lets the next agent check a change against that property. Write that skill for an agent who reads it cold, mid-change, and has never seen your work. The user must be able to trust the result and act on it without learning the verification language.
+Test chỉ kiểm tra các trường hợp người viết nghĩ ra. Formal verification kiểm tra mọi trường hợp trong một phạm vi xác định (mọi thứ tự bước trong model, mọi input tới ngưỡng bound, hoặc mọi input). Skill này tìm phần quan trọng nhất trong repo, kiểm chứng một property của nó, và để lại một project-local skill trong `.agents/skills/` để agent tiếp theo tự kiểm tra mọi thay đổi đụng vào vùng đó.
 
-## Choose the target from the code
+## Chọn target từ mã nguồn
 
-Answer from the codebase, and ask the user only what you cannot observe. If the user named an area or a bug, start there.
+Trả lời từ codebase, chỉ hỏi người dùng thứ không thể quan sát. Target tốt là một cam kết quan trọng của code mà khi vỡ sẽ gây hại lớn cho người dùng và unit test hiếm khi chạm tới. Chọn target có tác động lớn nhất, không phải cái dễ kiểm chứng nhất.
 
-A good target is a promise the code makes, where a break harms users and tests rarely reach the case that breaks it. Choose the strongest such target in the repo, not the one that is easiest to verify.
+## Để câu hỏi chọn công cụ
 
-## Let the question choose the tool
+Chọn công cụ giải đáp câu hỏi với chi phí thấp nhất (model checker, proof assistant, SMT-backed verifier, hoặc property-based/generated testing nếu ngôn ngữ không có verifier trực tiếp):
+- Thứ tự sự kiện/concurrency/retry -> thường hợp model checker (mặc định TLA+ cho mọi ngôn ngữ).
+- Hành vi trực tiếp trên code cho mọi input (memory safety, overflow, data-structure invariant) -> code-level verifier.
+- Property phải đúng ở mọi kích thước không bị chặn bởi bound -> proof assistant (như Lean 4).
 
-Pick the tool that answers the question at the lowest cost: a model checker, a proof assistant, an SMT-backed verifier, or another tool. Whether events can happen in a bad order usually suits a model checker over a small model of the design, and TLA+ is the default for that in any language. Whether the code itself behaves for every input, as with memory safety, overflow, or a data-structure invariant, usually suits a verifier that runs on the code. If no verifier runs on this language, say so, and test the real code with generated inputs, not a hand model of the function. A property that must hold at every size, where a bound is not enough, can need a proof. Prefer a tool that the repo's developers can install and run, and tell the user why you chose it.
+Ưu tiên công cụ dễ cài và chạy lại trong repo, giải thích rõ lý do chọn.
 
-## What makes it good
+## Tiêu chuẩn chất lượng
 
-- **True to the code.** Every part of the model or proof points to code that a reviewer can open. What the verification treats as one indivisible step is one indivisible step in the code. Names come from this repo.
-- **Able to fail.** A check that you have never seen fail proves nothing. Show each property failing on a broken variant of the code it guards, such as a removed check or a reordered step.
-- **Findings stay findings.** When the current code breaks the property, report it with the counterexample in the code's terms. Do not weaken the property or the model until it passes, and do not change product code unless the user asks.
-- **Honest about scope.** Say what is verified, under which bounds and assumptions, and what is left out. A pass covers the model or the bound, not the whole system.
-- **Readable without the tool.** State the property and the harm in one plain sentence each. Tell a counterexample as a short sequence of steps in the code's words.
-- **Cheap to rerun.** One command, a reproducible tool version, and a run short enough that the next agent will use it on every relevant change.
-- **Kept in step with the code.** Record which files and functions each check covers, and the commit at which you last confirmed that the verification describes them. When the covered code changes after that commit, the next agent can see that the verification needs another look.
+- **Trung thực với mã nguồn:** mọi thành phần trong model/proof ánh xạ tới code cụ thể reviewer mở xem được; một bước nguyên tử trong model tương ứng đúng một bước nguyên tử trong code; dùng đúng tên từ repo.
+- **Chứng minh được khả năng fail:** chứng minh property thực sự fail trên một bản sửa lỗi giả lập (bỏ check hoặc đảo thứ tự bước).
+- **Findings giữ nguyên là findings:** nếu code hiện tại vi phạm property, báo cáo kèm counterexample bằng ngôn ngữ của code, không làm yếu property để cố cho pass và không tự sửa product code nếu chưa được yêu cầu.
+- **Trung thực về phạm vi:** ghi rõ những gì được kiểm chứng, bounds, assumptions và phần nằm ngoài phạm vi.
+- **Dễ đọc không cần biết ngôn ngữ kiểm chứng:** diễn đạt property và hậu quả bằng một câu rõ ràng; trình bày counterexample thành chuỗi bước ngắn.
+- **Rẻ để chạy lại:** một lệnh duy nhất, phiên bản công cụ cố định, thời gian chạy đủ ngắn.
+- **Gắn đồng bộ với commit:** ghi rõ các file/hàm được phủ và `sync commit` lần cuối xác nhận khớp mã nguồn.
 
-## Generate the verify skill
+## Tạo verify skill
 
-Write a project-local skill with frontmatter that names the area and says when to use it. Without frontmatter, the skill never registers. From the skill alone, the next agent must be able to tell whether a change touches the verified code, run the check, tell a real bug from a modeling error, and update the verification when a change is intended. Put the coverage record and the sync commit in the skill, and tell the next agent to move the sync commit forward only after it confirms that the verification describes the code at the new commit. Use this repo's real commands, paths, and nouns, and leave no placeholders.
+Tạo skill trong `.agents/skills/verify-<area>/SKILL.md` có đầy đủ YAML frontmatter (`name`, `description`) để agent đọc lạnh giữa chừng biết thay đổi có chạm vùng đã kiểm chứng không, chạy check thế nào, phân biệt bug thật với lỗi modeling ra sao và cập nhật `sync commit` khi nào.
 
-If the check is a TLA+ model, tell the next agent to read every result with the pstack [`/statechart`](../statechart/SKILL.md) skill. It shows each invariant violation the checker finds as its shortest path in plain words. When the check passes, `/statechart` draws a chart of how the system moves between states. Refer to `/statechart` by name. Its commands, options, and file paths change between releases and machines, so copy none of them into the generated skill or its scripts.
+Nếu dùng TLA+, hướng dẫn agent tiếp theo đọc kết quả bằng skill [`/statechart`](../statechart/SKILL.md) (trỏ theo tên, không copy cứng đường dẫn/option nội bộ).
 
-## Prove it before you hand off
+## Chứng minh trước khi bàn giao
 
-Follow the generated skill once, as the next agent would, on a scratch change that breaks the property in the real code. It must catch the break. Then drop the scratch change and confirm that the check is back where it started: passing, or failing only on the findings you will report. A verify skill that was never run is a draft. If the skill misses the break or a step does not run, fix the skill or the verification, not the scratch change.
+Chạy theo đúng skill vừa tạo trên một thay đổi nháp cố tình phá property trong code thật để xác nhận check bắt được lỗi, sau đó hoàn tác thay đổi nháp và xác nhận check trở lại trạng thái ban đầu. Một verify skill chưa từng chạy thử chỉ là bản nháp.
 
-## Hand off
+## Bàn giao
 
-Tell the user what you verified, which tool you used and why, the bounds, what the check found in plain words, how to run it, and what it does not cover. Suggest a second target only if you found a close one. Point the user at `/maintain-formal-verification-skill` for bringing the verification back in line after changes that did not recheck it.
+Báo cáo: phần đã kiểm chứng, công cụ đã chọn và lý do, bounds, kết quả kiểm tra, cách chạy lại, phần chưa phủ, và trỏ tới `/maintain-formal-verification-skill` để bảo trì sau này.

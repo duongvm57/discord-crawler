@@ -1,39 +1,34 @@
 ---
 name: benchmark-checklist
-description: "Vet a perf measurement (limiter, tuning, limits, errors, repeatability, relevance, and whether the work happened) before you report or act on it. Use when you run a benchmark or report a speedup or regression you measured."
+description: "Kiểm định phép đo hiệu năng (limiter, tuning, giới hạn vật lý, errors, repeatability, mức độ liên quan và công việc có thực sự chạy không) trước khi báo cáo hoặc hành động. Dùng khi chạy benchmark hoặc báo cáo speedup/regression."
 disable-model-invocation: true
 ---
 
 # Benchmark checklist
 
-Use this when you produce a performance number: a PR's before and after, a regression claim, a hillclimb harness, or a library or config choice. Answer each question with evidence from a run, not a guess about the code.
+Dùng skill này mỗi khi bạn tạo ra một con số hiệu năng (so sánh trước/sau của một thay đổi, báo cáo regression, harness của hillclimb, hoặc so sánh thư viện/cấu hình). Trả lời từng câu hỏi bằng bằng chứng từ lần chạy thực, không đoán từ code.
 
-For a quick ballpark the user asked for, one run is enough. Still check questions 4 and 7, and say that it is one run. Skip the rest unless that run looks wrong. A choice between options is never a ballpark.
+Nếu người dùng chỉ hỏi con số ước lượng nhanh (ballpark), 1 lần chạy là đủ nhưng vẫn phải kiểm tra câu 4 và câu 7, và ghi rõ đó là 1 lần chạy. So sánh để chọn phương án tuyệt đối không được làm kiểu ballpark.
 
-## Before you run anything
+## Trước khi chạy đo
 
-- Write down the claim you expect to make, in the words you would ship ("export is 30% faster at p50 on the 60k-row dataset"). The questions test that sentence.
-- Read the measurement script. Note what it times, counts, and ignores.
-- Check the load average with `uptime` and the core count with `nproc`. If the machine is busy, find out what is running. If you cannot stop it, interleave the sides so both see the same noise, and say so in the report.
+- Viết sẵn câu tuyên bố dự kiến sẽ báo cáo (ví dụ "export nhanh hơn 30% ở p50 trên tập 60k dòng"). 7 câu hỏi dưới đây dùng để thử thách đúng câu đó.
+- Đọc kỹ script đo: nó bấm giờ đoạn nào, đếm gì và bỏ qua gì.
+- Kiểm tra load máy (`uptime`) và số core (`nproc`). Nếu máy đang bận và không dừng tiến trình khác được, chạy xen kẽ A/B để cả hai chịu cùng mức nhiễu và ghi rõ trong báo cáo.
 
-## The questions
+## 7 câu hỏi kiểm định
 
-1. **Why not double?** Name the limiter. Profile in a run you do not report, because profilers and tracers slow the work down. Use CPU per process (`top`, `pidstat`), a runtime profiler (`node --cpu-prof`, `py-spy`, `perf`), I/O wait, and syscall counts (`strace -c` on Linux), then map the hot spot to source. Watch the load generator too: if it saturates first, you measured the load generator. If a change did not move the number, the limiter explains why, so find it before you call the change useless.
-2. **Was it tuned?** Run every side the way production runs it: release builds, production flags and env, batching and transaction settings, connection pools, caches as warm or cold as production sees them, and the same versions and data. If one side runs on defaults, you compared configurations, not implementations. A limiter that is a setting (a commit per row, a debug build, a missing index) means that side is untuned. Tune it and measure again before you pick a winner. If you cannot tune it, do not pick a winner from that run. When the user is choosing what to adopt, narrowing the claim to the code as it ships today does not fix this, because they adopt the option, not today's settings.
-3. **Did it break limits?** Do the arithmetic. Compare bytes per second with disk and network bandwidth, operations per second times cost per operation with your cores, and the time saved with the time the changed piece took. Removing a piece that takes 10% of the run can make the run at most about 11% faster. A result past a limit measured something other than the work, such as a cache, a no-op, or a bug.
-4. **Did it error?** Count failures and non-success responses, and check that outputs are correct, not just present. Rejections are often fast, and timeouts and retries are slow. If the script does not count errors, add the count.
-5. **Does it reproduce?** Run each side at least 5 times, alternating (A, B, A, B, and so on) so warmup, lazy initialization, caches, and drift favor neither. Report the median and range. A gap smaller than the run-to-run variation is no measurable difference. When the call is close, use a rank-sum test or the harness's own statistics.
-6. **Does it matter?** Next to any micro result, measure the end-to-end path a user waits on, with realistic data sizes and concurrency, and report the micro result as a share of the whole. A helper that takes 1% of a request can make the request at most 1% faster, however fast the helper gets.
-7. **Did it even happen?** Confirm the work ran inside the timed region: the request reached the server, the rows were written, the bytes were read, and the code used the result. Lazy code (generators nobody iterates, promises nobody awaits, results the JIT can discard) and timeouts produce numbers for work that never happened.
+1. **Why not double? (Tìm limiter)** Chỉ ra nhân tố giới hạn. Profile ở một lượt chạy riêng (không dùng lượt đó làm số báo cáo vì profiler làm chậm chương trình). Dùng `top`/`pidstat`, runtime profiler (`node --cpu-prof`, `py-spy`, `perf`), I/O wait, `strace -c` rồi ánh xạ hot spot về mã nguồn. Kiểm tra cả load generator kẻo chính nó bão hòa trước.
+2. **Was it tuned?** Chạy mọi phía đúng cấu hình production (release build, production flags/env, batching, connection pool, trạng thái cache ấm/lạnh tương ứng). Nếu một bên chạy mặc định chưa tune, bạn đang so cấu hình chứ không phải so implementation. Tune lại rồi đo lại trước khi chọn bên thắng.
+3. **Did it break limits?** Kiểm tra phép tính vật lý: so bytes/s với băng thông đĩa/mạng, ops/s * chi phí mỗi op với số core, và thời gian tiết kiệm với tổng thời gian phần được sửa chiếm dụng (xóa phần chiếm 10% thời gian chỉ làm nhanh tối đa ~11%). Vượt giới hạn vật lý nghĩa là phép đo đang dính cache, no-op hoặc bug.
+4. **Did it error?** Đếm số lỗi và response thất bại, đồng thời kiểm tra đầu ra đúng chứ không chỉ có mặt. Response từ chối thường rất nhanh còn timeout/retry thì chậm. Nếu script chưa đếm lỗi, bổ sung ngay.
+5. **Does it reproduce?** Chạy mỗi bên ít nhất 5 lần xen kẽ (A, B, A, B...) để warmup, lazy init, cache và drift không thiên vị bên nào. Báo cáo median và range. Chênh lệch nhỏ hơn biên độ dao động giữa các lần chạy nghĩa là không có khác biệt đo được.
+6. **Does it matter?** Đặt kết quả microbenchmark cạnh đường chạy end-to-end mà người dùng thực sự chờ với kích thước dữ liệu và concurrency thực tế. Một helper chiếm 1% thời gian request dù tối ưu vô hạn cũng chỉ làm request nhanh hơn tối đa 1%.
+7. **Did it even happen?** Xác nhận công việc thực sự chạy bên trong đoạn bấm giờ (request tới server, dữ liệu đã ghi, byte đã đọc, kết quả thực sự được dùng). Lazy code (generator không iterate, promise quên `await`, giá trị bị JIT bỏ qua) tạo ra số đo ảo cho công việc chưa từng chạy.
 
-## Report
+## Báo cáo
 
-- Lead with the verdict: faster, slower, no measurable difference, or inconclusive.
-- Give the number with its unit, the run count, the range, and the limiter. For example, "p50 41 ms → 33 ms, median of 7 runs per side, range 32 to 35 ms after, bound by JSON parsing on one core."
-- Call the verdict inconclusive when you claim a difference but cannot name the limiter, when a side ran untuned, or when you could not check questions 4 and 7. Name the gap.
-- Keep a PR body to one primary number. Put the runs, range, and limiter evidence in a linked artifact or notes file.
-
-## Other perf material
-
-- Vet the **Perf issue** playbook's baseline before the playbook plans from it, and every number after that.
-- Vet the **Hillclimb** playbook's harness before it is frozen. The frozen harness then prints error and work counts, so each keep-or-revert checks questions 4 and 7 for free.
+- Mở đầu bằng phán quyết: nhanh hơn, chậm hơn, không có khác biệt đo được, hoặc inconclusive.
+- Đưa con số kèm đơn vị, số lần chạy, range và limiter (ví dụ: `p50 41 ms -> 33 ms, median 7 runs/side, range 32-35 ms, giới hạn bởi JSON parse trên 1 core`).
+- Kết luận `inconclusive` nếu tuyên bố có chênh lệch nhưng không nêu được limiter, một bên chưa được tune, hoặc chưa kiểm tra được câu 4 và câu 7.
+- Trong báo cáo/PR chỉ giữ 1 con số chính; đẩy bảng số liệu chi tiết và bằng chứng limiter vào file riêng.

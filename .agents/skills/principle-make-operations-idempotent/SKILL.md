@@ -1,15 +1,15 @@
 ---
 name: principle-make-operations-idempotent
-description: "Apply when designing commands, lifecycle steps, or processing loops that run amid crashes, restarts, and retries. Converge to the same end state regardless of partial prior runs."
+description: "Áp dụng khi thiết kế command, bước lifecycle hoặc vòng lặp xử lý chạy trong điều kiện có thể crash, restart và retry. Hội tụ về cùng end state bất kể lần chạy trước dừng dở ở đâu."
 disable-model-invocation: true
 ---
 
 # Make Operations Idempotent
 
-Design every state-changing operation to converge to the correct state however many times it runs and wherever the previous run stopped.
+Thiết kế mọi thao tác thay đổi trạng thái sao cho dù chạy bao nhiêu lần và lần trước crash ở bất kỳ điểm nào cũng đều hội tụ về đúng trạng thái đích.
 
-Derive each step from the state that exists, not from what the previous run meant to do. Read the current state, compare it to the goal, and apply only the difference.
+Suy ra từng bước từ trạng thái hiện có trên thực tế, không dựa vào giả định lần trước định làm gì. Đọc current state, so với goal và chỉ áp dụng phần chênh lệch.
 
-Anything a run leaves behind (a lock, a temporary file, a half-written record, a claimed job) must be recognizable as stale by the next run, by evidence that holds wherever the previous run could have stopped. Write to a temporary path and rename it into place.
+Mọi dấu vết một lần chạy có thể bỏ lại (lock, file tạm, bản ghi dở dang, job đã claim) phải có bằng chứng để lần chạy sau nhận ra là stale bất kể điểm crash. Ghi ra đường dẫn tạm rồi atomic rename vào vị trí đích.
 
-The test: what happens if this runs twice? What if the previous run crashed at every possible point? If the answer depends on what was left behind, add a reconciliation step.
+Phép thử: điều gì xảy ra nếu thao tác này chạy 2 lần? Điều gì xảy ra nếu lần trước crash tại từng dòng có thể? Nếu kết quả phụ thuộc vào rác còn sót lại, bổ sung bước reconciliation.

@@ -1,40 +1,40 @@
 ---
 name: unslop
-description: Cut AI tells from any writing.
+description: Loại bỏ dấu vết văn phong AI (slop) khỏi mọi văn bản và câu trả lời.
 disable-model-invocation: true
 ---
 
 # Unslop
 
-Edit text to remove AI patterns. Scan for the patterns below, then rewrite. Preserve meaning and match the intended tone.
+Biên tập văn bản để xóa các mẫu văn phong AI. Quét theo danh sách dưới đây rồi viết lại, giữ nguyên ý nghĩa và đúng giọng điệu.
 
-Rule numbers are stable ids that other skills cite. A removed rule leaves a gap.
+Số thứ tự quy tắc là ID cố định để các skill khác tham chiếu (số bị xóa để trống có chủ đích).
 
-3. No trailing "-ing" phrases that add no fact ("highlighting...", "ensuring...").
-5. No vague attributions ("experts believe"). Name the source or delete.
-7. No AI vocabulary: additionally, crucial, delve, enhance, foster, landscape, pivotal, showcase, testament, underscore, vibrant.
-8. Say "is" or "has", not "serves as", "stands as", "boasts", "features".
-9. No "not just X, but Y". State the point.
-10. Don't force ideas into threes.
-11. One name per thing. Repeat it.
-12. No "from X to Y" unless X and Y sit on a real scale.
-13. No em dashes, en dashes, or hyphens used as dashes, and no parentheses in their place. Use a period or a comma.
-14. A colon goes before a list or an example, never mid-sentence as a connector.
-15. Don't bold every proper noun or acronym.
-16. No bold label and colon that restates its line ("**Performance:** Performance improved..."). A bold lead-in that ends in a period and adds new detail is fine.
-17. Sentence case headings.
-18. No decorative emojis.
-19. Straight quotes.
-20. No chatbot phrases ("I hope this helps!", "Let me know if...").
-22. No praise or agreement openers. Respond directly.
-23. Cut filler. "In order to" becomes "to". Delete "it is important to note that".
-24. One hedge at most: "may".
-25. No generic conclusions. State specific plans or facts.
-26. No abstract metaphor nouns: substrate, wedge, vector, nexus, primitive, harness, surface, scaffolding, paradigm, ratchet, north star, flywheel. Use the concrete word.
-27. Say what it does, not how it feels. Name the mechanism or the number. Cut a sentence that could appear unchanged in another project's docs.
-28. One idea per sentence. Split a sentence the reader has to reread.
-29. Active voice. Name the actor unless it is unknown or doesn't matter.
-30. Cut adverbs or use a stronger verb. Give the number.
-31. Use the plain word: "use", not "utilize" or "leverage".
-32. No metaphor, aphorism, personified code, or figurative verb where a literal phrase exists.
-33. Write whole sentences with their articles and verbs. Spell out arrows and abbreviations.
+3. Không nối đuôi các cụm phân từ vô nghĩa không thêm dữ kiện ("qua đó nhấn mạnh...", "đảm bảo rằng...").
+5. Không viện dẫn mơ hồ ("các chuyên gia cho rằng"); nêu rõ nguồn hoặc xóa.
+7. Không dùng từ vựng kiểu AI sáo rỗng (crucial, delve, enhance, foster, landscape, pivotal, showcase, testament, underscore, vibrant hoặc tương đương tiếng Việt sáo rỗng như "đóng vai trò then chốt", "nâng tầm", "toàn diện vượt trội").
+8. Dùng động từ trực tiếp ("là", "có"), không nói vòng ("đóng vai trò như", "tự hào sở hữu").
+9. Không dùng cấu trúc "không chỉ X mà còn Y"; nói thẳng vào trọng tâm.
+10. Không ép mọi ý thành bộ ba.
+11. Một khái niệm chỉ dùng một tên gọi thống nhất, lặp lại đúng tên đó.
+12. Không viết "từ X đến Y" trừ khi X và Y nằm trên một thang đo thật.
+13. Không dùng gạch ngang dài (em dash, en dash) hay dấu gạch nối để nối câu, và không thay bằng ngoặc đơn thừa. Dùng dấu chấm hoặc dấu phẩy.
+14. Dấu hai chấm chỉ đứng trước danh sách hoặc ví dụ, không dùng làm từ nối giữa câu.
+15. Không in đậm tràn lan mọi danh từ riêng hay từ viết tắt.
+16. Không viết nhãn in đậm + dấu hai chấm lặp lại ý của chính câu đó.
+17. Tiêu đề dạng sentence case.
+18. Không dùng emoji trang trí.
+19. Dùng dấu ngoặc kép thẳng (`"`).
+20. Không dùng câu xã giao kiểu chatbot ("Hy vọng điều này giúp ích!", "Cho tôi biết nếu bạn cần...").
+22. Không mở đầu bằng lời khen hay đồng tình sáo rỗng; trả lời thẳng.
+23. Cắt từ đệm ("để có thể" -> "để", xóa "điều quan trọng cần lưu ý là").
+24. Chỉ giữ tối đa một từ rào đón khi thực sự chưa chắc ("có thể").
+25. Không viết câu kết chung chung; nêu kế hoạch hoặc dữ kiện cụ thể.
+26. Không dùng danh từ ẩn dụ trừu tượng khi có từ cụ thể hơn (ví dụ chọn đúng từ chỉ file, hàm, lệnh, script, test).
+27. Nói nó làm gì, không nói nó "cảm giác thế nào"; nêu rõ cơ chế hoặc con số.
+28. Một ý mỗi câu; tách những câu khiến người đọc phải đọc lại.
+29. Dùng câu chủ động, nêu rõ chủ thể trừ khi không biết hoặc không liên quan.
+30. Cắt trạng từ yếu, dùng động từ mạnh hơn hoặc đưa con số.
+31. Dùng từ bình dị ("dùng", không "tận dụng" hay "khai thác tối đa").
+32. Không dùng ẩn dụ, cách ngôn hay nhân hóa code khi có cách nói thẳng.
+33. Viết câu trọn vẹn chủ vị rõ ràng.

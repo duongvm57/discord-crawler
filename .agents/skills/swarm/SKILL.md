@@ -1,14 +1,14 @@
 ---
 name: swarm
-description: "Fan out N parallel workers, drain them, and return one report. Use for /swarm, 'swarm this', or parallel coverage, races, gauntlets, and exploration."
+description: "Fan out N worker chạy song song qua Paseo, thu gom kết quả và trả về một báo cáo hợp nhất. Dùng cho /swarm, 'swarm this', hoặc parallel coverage, races, gauntlets và exploration."
 disable-model-invocation: true
 ---
 
-# Swarm
+# Swarm (bản Paseo)
 
-## Start
+## Bắt đầu
 
-Open a todolist with one entry per phase before launching anything.
+Mở danh sách theo dõi (`update_steps`) với 1 mục cho mỗi phase trước khi khởi chạy:
 
 1. Frame
 2. Fan out
@@ -17,25 +17,23 @@ Open a todolist with one entry per phase before launching anything.
 
 ## Phase A: Frame
 
-1. State the done predicate and the artifact or report the swarm must return.
-2. Choose the shape. Partition into slices, race N workers on identical briefs, or mix both. For a race or mixed shape, declare `first pass`, `rank all`, or `best-of` before spawning.
-3. Pick the worker model from the `swarm workers` line in `~/.cursor/rules/pstack-models.mdc`. If the rule or that line is missing, use `claude-opus-5-5-high-fast`. For `auto` or `inherit-parent`, omit `model` so the workers run on the parent model. If the Task tool rejects a slug, use the default and say so. If it rejects the default, use the closest valid slug of the same family from its error message. For a model race, name each arm's model up front. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill.
-4. Give each worker its own writable output when it writes. When workers verify or measure commits, each brief names the exact SHAs. A measurement brief also names the method (sample count, what one sample is, order). The worker records both in its result.
+1. Phát biểu rõ done predicate và artifact hoặc báo cáo mà swarm phải trả về.
+2. Chọn hình dạng chạy: chia mảnh độc lập (partition into slices), chạy đua N worker trên cùng brief (race), hoặc kết hợp cả hai. Với race hoặc dạng kết hợp, khai báo trước luật chọn (`first pass`, `rank all`, hoặc `best-of`) trước khi spawn.
+3. Lấy profile worker từ Paseo `list_profiles` và quy định trong `AGENTS.md` (ở repo này dùng profile `SWE-2.1`). Nếu chạy model race, ghi rõ profile của từng nhánh ngay từ đầu.
+4. Cấp cho mỗi worker vùng ghi độc lập khi có thao tác ghi (mỗi worker một Git worktree riêng qua Paseo `create_workspace` với `isolation: "worktree"`). Khi worker thực hiện verify hoặc đo trên commit, mỗi brief phải nêu đích danh commit SHA (và phương pháp đo nếu là benchmark) để worker ghi lại trong kết quả.
 
 ## Phase B: Fan out
 
-Spawn all N workers in one message with `subagent_type: generalPurpose`, `environment: "cloud"`, `run_in_background: true`, and the step 3 model, left unset for `auto` or `inherit-parent`. Use `environment: "local"` only when the worker needs access to something on the user's computer.
+Spawn toàn bộ N worker trong cùng một đợt qua Paseo `create_agent` (`notifyOnFinish: true`), dòng đầu tiên của `initialPrompt` luôn trỏ tới `poteto-mode/worker.md`. Với worker cần xuất phát từ branch cụ thể, tạo worktree từ đúng `baseBranch` đó.
 
-When a worker must start from a non-default pushed branch, pass `cloud_base_branch`.
+Mỗi brief phải tự đủ thông tin: goal, scope, đúng slice hoặc nhánh race, cách verify và format báo cáo (`PASS`, `ISSUES`, hoặc `BLOCKED` kèm bằng chứng). Worker phát hiện lỗi báo `ISSUES` và liệt kê mọi lỗi chứng minh được, không dừng ở lỗi đầu tiên.
 
-Every brief stands alone. Include the goal, scope, exact slice or race arm, how to verify, and what to report. Reports use `PASS`, `ISSUES`, or `BLOCKED` with evidence. A worker that can prove a defect reports `ISSUES` and lists every issue it can prove, not only the first.
-
-If a worker drops out, proceed with N-1 and note it.
+Sau khi spawn, kết thúc lượt để Paseo tự thông báo khi các worker xong (không poll vòng lặp). Nếu một worker hỏng/dropout, tiếp tục với N-1 và ghi nhận rõ.
 
 ## Phase C: Aggregate
 
-Read the terminal results. Drop a result that does not record the SHAs and method its brief names, and respawn that worker once. After a second miss, record a gap. A gap does not count as a pass. For coverage, every required slice needs a result. For a race, apply the selection rule declared up front. Use first pass, rank all, or best-of. Do not paste raw worker dumps.
+Đọc kết quả trả về (và `get_agent_status` / `get_agent_activity` khi cần). Loại bỏ kết quả không ghi rõ commit SHA hoặc phương pháp đã yêu cầu và respawn worker đó tối đa 1 lần; lần 2 vẫn thiếu thì ghi nhận một gap (gap không tính là pass). Với coverage, mọi slice bắt buộc đều phải có kết quả; với race, áp dụng đúng luật chọn đã chốt ở Phase A. Không dán nguyên văn log thô dài của worker.
 
 ## Phase D: Report
 
-Return one consolidated in-chat report with a result table, issue one-liners, gaps or dropouts, and the race rule when used.
+Trả về một báo cáo tổng hợp duy nhất gồm bảng kết quả, tóm tắt từng issue trên 1 dòng, các gap hoặc dropout, và luật chọn race (nếu có).

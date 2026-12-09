@@ -1,35 +1,31 @@
 ---
 name: recall
-description: "Reconstruct your recent working context from your own chat history, live state, and the shared record (user reports, prior fixes, incidents), then hand back a tight current-state brief. Use for 'recall my work on X', 'catch me up', 'what have I been working on', 'where did I leave off', before starting or resuming work."
+description: "Tái dựng ngữ cảnh làm việc gần đây từ lịch sử phiên Paseo, trạng thái git thực tế và các bản ghi chung (issues, docs, commits), rồi trả về bản tóm tắt hiện trạng gọn. Dùng cho 'recall my work on X', 'catch me up', 'where did I leave off'."
 disable-model-invocation: true
 ---
 
-# Recall
+# Recall (bản Paseo)
 
-**Before you start or resume work, you rebuild the user's recent working context and hand back a tight capsule of where things stand now and what to do next.**
+**Trước khi bắt đầu hoặc nối tiếp công việc, tái dựng ngữ cảnh gần đây của người dùng và trả về bản tóm tắt gọn hiện trạng cùng bước tiếp theo.**
 
-Keep it tight and on-topic. Read only what the in-scope threads need, then stop.
+Giữ ngắn và đúng trọng tâm. Chỉ đọc những luồng nằm trong phạm vi, rồi dừng.
 
-Your context lives in two records. Your own chat history holds what you did and decided. The shared record holds everything that happened around the same code under other names: the symptoms users keep reporting, the fixes that shipped and got reverted, the errors still firing in prod. That second record lives in source control, the issue tracker, chat and issue channels, long-form docs, and error tracking. A feature with a long bug tail keeps most of its story there, so don't reconstruct it from your transcripts alone.
+Ngữ cảnh nằm ở hai nguồn: (1) lịch sử phiên làm việc và agent Paseo (`list_agents`, `get_agent_status`, `get_agent_activity`, transcript workspace hiện tại) ghi lại bạn đã làm và quyết định gì; (2) bản ghi chung (git log, branches, worktrees, issues, docs, error logs) ghi lại sự thật của mã nguồn và các lỗi/revert đã xảy ra. Không chỉ dựa vào trí nhớ phiên chat mà bỏ qua bản ghi chung.
 
-Transcripts live at `~/.cursor/projects/<slug>/agent-transcripts/<uuid>/<uuid>.jsonl`, where `<slug>` is the workspace path with the leading slash dropped and each "/" turned into "-" (so `/Users/you/proj` becomes `Users-you-proj`). Every line is one chat message.
-
-1. Classify, then route. One specific prior chat to resume is the `session-pickup` playbook, not this. Turning habits into a durable skill is `automate-me`. A human-readable summary of your work is a different task. Recall loads working context across recent chats before you act. If the user already gave you a full state capsule (paths, branch, the change), use it and skip the mining.
-2. Lock the scope before searching. Pin the window ("recent" is a real range, default the last 7 days), the topic if named, and the workspace (default the active one. Never read another project's transcripts without being asked). State the scope back. Never quietly turn "all" into "recent N".
-3. Fan out across your chat history. Spawn parallel subagents on a fast, cheap model, each taking a slice of the corpus. Tell every subagent to order candidates by real modification time (`ls -t`) and never by UUID name, grep the topic first and then read only the matching chats and only their relevant regions, and skip the current chat plus obvious noise (subagent, eval, and test chats). Each returns the same schema, one block per chat: topic, the user's goal, decisions, open threads, struggles and corrections, and artifacts (PRs, tickets, branches), each citing the chat UUID. For one or two chats, skip the fan-out and search directly. The raw transcripts stay in the subagents. The main thread gets only their findings. Pick each subagent's reasoning level for the job, per the Subagents section of the **poteto-mode** skill.
-4. Sweep the shared record whenever the topic names a feature, file, subsystem, area, or bug. This is the default, not a judgment call, and "my work on X" does not exempt it. Spawn one investigator subagent per source, in agent mode because readonly strips MCP access, and ask each "what's the current state, what's been tried and didn't hold, and what are users still reporting". Run them in parallel with the chat-history mining. Null results are findings. Skip an unavailable MCP and say so. Fold what comes back into the brief. Skip this step only for pure activity recall with no named target ("what did I do this week"), where your own history and live state are the entire answer.
-5. Verify against live state. Take the PRs, branches, and tickets that the mining and the sweep surfaced and check them with `git` and `gh`. When the answer hinges on what an agent actually did (the tools it ran, files it read, errors it hit), read the full transcript, not just a trimmed local copy.
-6. Write the brief to the contract below. Group by thread. Stay on the named topic.
+1. **Phân loại rồi định tuyến:** nếu cần tiếp tục đúng 1 phiên trước cụ thể -> dùng playbook `session-pickup`. Nếu người dùng đã cung cấp đủ trạng thái (path, branch, thay đổi) -> dùng thẳng, bỏ qua bước đào lịch sử.
+2. **Khóa phạm vi trước khi tìm:** chốt cửa sổ thời gian (mặc định 7 ngày gần nhất), chủ đề nếu có và workspace (mặc định workspace hiện tại, tuyệt đối không đọc chéo project khác khi không được yêu cầu). Nêu lại phạm vi đó.
+3. **Thu thập lịch sử phiên:** kiểm tra `list_agents` và `list_workspaces` trong Paseo cùng lịch sử phiên hiện tại. Nếu có nhiều phiên dài cần lọc theo chủ đề, đẩy cho worker read-only qua Paseo để trả về từng khối chuẩn (chủ đề, mục tiêu, quyết định, việc còn mở, lỗi/chỉnh sửa, artifact). Giữ dữ liệu thô ở worker, chỉ mang kết luận về luồng chính.
+4. **Quét bản ghi chung** mỗi khi chủ đề nhắc tới một tính năng, file, subsystem hoặc bug: kiểm tra `git log`, các branch/worktree, `ARCHITECTURE.md`, docs và issue tracker (nếu có).
+5. **Xác minh đối chiếu trạng thái sống (live state):** kiểm tra mọi branch, commit, worktree hoặc PR tìm thấy bằng `git` / `gh` (nếu có remote).
+6. **Viết bản tóm tắt đúng Output contract dưới đây.**
 
 ## Output contract
 
-Lead with the capsule, then the thread status, then the problems, then the next move. Deeper detail goes below or gets cut.
+Đặt phần Capsule lên đầu, tiếp theo là trạng thái các luồng, vấn đề lặp lại, và bước đi tiếp theo:
 
-- **Capsule.** At most 5 bullets. What this work is and where it stands overall.
-- **Threads.** One line each, prefixed with exactly one status tag: `[merged #N]`, `[open PR #N]`, `[in flight <branch>]`, `[verified, uncommitted]`, `[reverted #N]`, or `[planned, not started]`. A thread with no tag is not done yet, so tag it.
-- **Problems.** At most 5, the recurring ones. Include the symptoms users keep reporting and any fix that shipped and was reverted, so the next attempt starts where the last one failed.
-- **Next move.** The single most useful next action, concrete.
+- **Capsule:** tối đa 5 gạch đầu dòng về công việc này là gì và đang đứng ở đâu.
+- **Threads:** mỗi luồng 1 dòng, gắn đúng 1 thẻ trạng thái: `[merged]`, `[in flight <branch>]`, `[verified, uncommitted]`, `[reverted]`, hoặc `[planned, not started]`.
+- **Problems:** tối đa 5 vấn đề lặp lại (triệu chứng, bản sửa từng bị revert) để lần sau không dẫm lại vết xe cũ.
+- **Next move:** hành động tiếp theo hữu ích nhất, cụ thể.
 
-An adjacent feature or ticket stays out unless it blocks this one. When the capsule and thread lines outgrow a screen, cut detail before you cut threads. Write the brief through the **unslop** skill, cite chat findings by UUID and shared-record findings by their source (PR #, ticket ID, chat permalink, error-tracker issue), and sanitize private context before any public output.
-
-**Reply:** the brief, to the contract above.
+Áp dụng **unslop** cho bản tóm tắt và trích dẫn nguồn cụ thể (commit SHA, branch, agent ID, file).

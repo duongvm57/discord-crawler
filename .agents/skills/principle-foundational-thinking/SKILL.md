@@ -1,13 +1,13 @@
 ---
 name: principle-foundational-thinking
-description: "Apply before writing logic: choosing core types and data structures, sequencing scaffold-vs-feature work, asking what concurrent actors share. Get the data structures right so downstream code becomes obvious."
+description: "Áp dụng trước khi viết logic: chọn core types và data structures, sắp xếp thứ tự scaffold trước feature, và xác định trạng thái dùng chung giữa các concurrent actors. Chốt đúng cấu trúc dữ liệu để code phía sau trở nên hiển nhiên."
 disable-model-invocation: true
 ---
 
 # Foundational Thinking
 
-Get the data shape right before writing logic. Define core types early, trace every access pattern, and choose structures that match the dominant paths. DRY the structure, not every line.
+Chốt đúng data shape trước khi viết logic. Định nghĩa core types sớm, lần theo mọi access pattern và chọn cấu trúc dữ liệu khớp với luồng xử lý chủ đạo. Tái sử dụng cấu trúc (DRY the structure), không ép gom từng dòng.
 
-Before sharing state between actors, ask what happens if another actor modifies it concurrently. If the answer is not "nothing", isolate.
+Trước khi chia sẻ state giữa nhiều actor, hãy hỏi chuyện gì xảy ra nếu actor khác sửa đồng thời. Nếu câu trả lời không phải là "không sao cả", hãy cô lập nó.
 
-Scaffold first. Whatever helps every later phase (CI, tests, shared types) goes first, after removing dead code. Keep commits small and single-purpose.
+Xây scaffold trước. Mọi thứ hỗ trợ cho các phase sau (CI, tests, shared types) đi trước sau khi đã xóa dead code. Giữ mỗi commit nhỏ và phục vụ một mục đích duy nhất.

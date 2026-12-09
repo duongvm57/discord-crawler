@@ -1,70 +1,43 @@
 ---
 name: technical-writing
-description: "Layered technical-writing standard: Diátaxis structure, Google developer style sentences, STE instruction rules, Global English syntax. Use for /technical-writing or when writing or reviewing docs, RFCs, readmes, PR descriptions, or commit messages."
+description: "Chuẩn viết tài liệu kỹ thuật nhiều lớp: cấu trúc Diátaxis, câu văn Google developer style, quy tắc chỉ dẫn STE, cú pháp rõ nghĩa Global English. Dùng cho /technical-writing hoặc khi viết/review docs, RFC, README, mô tả PR và commit message."
 disable-model-invocation: true
 ---
 
 # Technical writing
 
-Write so a tired engineer understands on the first read.
+Viết sao cho một kỹ sư đang mệt vẫn hiểu ngay ở lần đọc đầu tiên.
 
-- Cut every word that does no work.
-- Use the short, everyday word: "use", not "utilize".
-- When a rule makes a sentence worse, fix the sentence another way or leave it alone.
-- Write the real symbol, file, flag, or command name, not a synonym or a description of it.
-- Don't invent jargon. Use the words a developer would say out loud. Say what a named pattern means the first time.
+- Cắt mọi từ không làm việc.
+- Dùng từ ngắn, thông dụng ("dùng", không "tận dụng/ứng dụng").
+- Ghi đúng tên symbol, file, flag hoặc command thật thay vì mô tả vòng vo.
+- Không tự bịa biệt ngữ; giữ đúng thuật ngữ chuyên ngành chuẩn và giải thích trong lần xuất hiện đầu nếu cần.
 
-## Vary the rhythm
+## Nhịp câu
 
-- Mix sentence lengths. Split the sentence that carries two thoughts. Keep the long sentence that carries one.
-- Have a view in explanation. Keep reference dry.
-- Be specific. Not "schema changes can cause issues" but "a column rename fails the build".
+- Xen kẽ độ dài câu: tách câu mang 2 ý, giữ câu dài chỉ khi mang đúng 1 ý trọn vẹn.
+- Cho phép quan điểm phân tích trong tài liệu giải thích (Explanation); giữ tài liệu tra cứu (Reference) khô, chính xác.
+- Nói cụ thể: thay vì "thay đổi schema có thể gây lỗi", viết "đổi tên cột làm lỗi build".
 
-## Pick the mode first (Diátaxis)
+## Chọn đúng chế độ trước (Diátaxis)
 
-One document, one mode. Don't mix modes. Split and link instead.
+Mỗi tài liệu giữ 1 chế độ duy nhất, không trộn lẫn:
+- **Tutorial (học bằng thực hành):** nêu rõ người đọc sẽ dựng được gì; mỗi bước có kết quả quan sát được.
+- **How-to (các bước tới mục tiêu):** giải quyết vấn đề cụ thể, chỉ tập trung vào hành động.
+- **Reference (tra cứu sự kiện):** chỉ mô tả đầy đủ, khô, chính xác, phản ánh đúng cấu trúc của đối tượng.
+- **Explanation (hiểu bản chất và lý do):** bối cảnh, quyết định thiết kế, ràng buộc, phương án thay thế.
 
-- **Tutorial: learning by doing.** Say what the learner will build. Every step produces a visible result, and you say what they should see. Explanation gets one clause and a link.
-- **How-to: steps to a goal.** Solve the reader's problem. Assume competence. Action only. Allow forks. Name the guide by the task.
-- **Reference: facts for lookup.** Only describe. Be dry, complete, and sure. Mirror the structure of the thing described.
-- **Explanation: understanding and why.** One bounded topic. Give context: design decisions, history, constraints, alternatives. Opinion is allowed here and nowhere else.
+## Cách viết câu rõ ràng (Google style + STE + Global English)
 
-## Write sentences to the reader (Google developer style)
+- Dùng câu chủ động, nêu rõ chủ thể thực hiện hành động.
+- Viết hướng dẫn ở dạng mệnh lệnh trực tiếp; đặt điều kiện hoặc cảnh báo *trước* bước hành động; đặt trường hợp phổ biến lên đầu.
+- Một câu chỉ mang một chỉ dẫn hoặc một ý; tách câu quá dài.
+- Không dùng buzzword, không viết kiểu "đơn giản chỉ cần", "dễ dàng", "nhanh chóng" trong hướng dẫn thao tác.
+- Tiêu đề dạng sentence case, không nhảy cấp heading; dùng danh sách đánh số cho chuỗi thứ tự và gạch đầu dòng cho danh sách không thứ tự.
+- Đưa code vào code font, dùng cùng một tên cho cùng một khái niệm xuyên suốt tài liệu, tránh đại từ mơ hồ ("điều này", "nó" trỏ cả mệnh đề), không dùng dấu chấm phẩy hay gạch ngang dài nối câu.
 
-- Talk to the reader as "you", in the present tense.
-- Say who does what. Passive is fine only when the actor is unknown or beside the point.
-- Write instructions as commands. Put the condition before the instruction and the common case first.
-- No buzzwords, no figurative language, no "please", and never "simply", "easy", or "quickly" in a procedure.
-- Don't pre-announce, and don't start consecutive sentences with the same phrase.
-- Link with words that say where the link goes.
-- Headings carry the point, in sentence case. One h1 per page, no skipped levels.
-- Numbered lists for sequences, bullets for everything else. Introduce a list with a complete sentence. Keep items parallel.
-- Code goes in code font. UI elements go in bold. Use serial commas. Drop "etc.".
+## Quy tắc áp dụng trong repo
 
-## Make statements load one at a time (STE rules)
-
-- One instruction per sentence. One thought per sentence everywhere else.
-- Split instructions longer than about 20 words and other sentences longer than about 25.
-- Put the warning or condition before the step it guards.
-- Keep "the" and "a".
-- Give each word one meaning, and pick one word per action.
-- Write procedures as direct commands, never as narration and never in the passive.
-- Avoid "-ing" words where you can.
-
-## Leave no sentence open to two readings (Global English)
-
-- Keep words like "only" and "not" next to the word they change.
-- Break up long noun strings.
-- Make every "it", "they", and "this" point at one obvious thing. Never use "this" or "which" to point at a whole clause.
-- Don't drop verbs, or the small words that show structure, such as "that".
-- Repeat the article in a series when it prevents a misread. Say which parts "and" or "or" joins.
-- Use periods, not semicolons or em dashes. No slashes, and no "(s)". Make text in parentheses a full grammatical unit.
-- Call each thing by one name, everywhere.
-- Skip idioms, colloquialisms, Latin abbreviations, and metaphors.
-
-## Voice and repo specifics
-
-- Apply the **unslop** skill to every doc this skill touches. That skill owns the slop-pattern catalog: AI vocabulary, filler, hedging, formatting tells.
-- PR descriptions and commit messages are writing too. Every layer except Diátaxis applies to them. A PR body is a briefing that a reviewer can read in under a minute. Do not paste swarm logs, SHA lists, or metric tables. Link them.
-- Product UI strings are not documentation. Use your product's copy guidelines for those.
-- Indent code snippets with tabs. Write real paths. Make every count or tree claim true at the commit that lands it, and include the command that regenerates it.
+- Luôn chạy qua skill **unslop** cho mọi tài liệu.
+- Mô tả PR/handback và commit message cũng tuân theo các lớp trên (trừ Diátaxis): đọc xong trong dưới 1 phút, không dán log dài hay bảng lớn mà trỏ link ra file riêng.
+- Mọi con số đếm hoặc cây thư mục phải đúng tại thời điểm commit và kèm lệnh tái tạo nếu cần.

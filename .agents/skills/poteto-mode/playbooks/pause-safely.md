@@ -1,10 +1,10 @@
 ### Pause safely
 
-**You own a clean stop. Leave a checkpoint a cold-start agent can resume from.** This is explicit only. On "keep going", "going to bed, keep going", or "don't stop", do not pause.
+**Bạn chịu trách nhiệm dừng sạch. Để lại checkpoint mà một agent cold-start có thể tiếp quản ngay.** Chỉ chạy khi người dùng yêu cầu dừng rõ ràng; nếu người dùng nói "cứ chạy tiếp" / "đừng dừng" thì không pause.
 
-1. Stop at a safe boundary. Finish the current atomic step or back out of it. Start nothing new, and cancel any nested subagents.
-2. Take no irreversible action to pause. No PR and no push unless you already had one out.
-3. Make the work durable. Commit uncommitted edits as one clear `wip:` commit on the current branch so nothing is lost. If the tree is broken, say so in the commit body in one line.
-4. Write the resume note off-context. Capture intent, what you were doing, progress and what's verified, current state, next steps, key files, and gotchas. For the compaction trigger write it to a file like `/tmp/<slug>-resume.md`. If a show-me-your-work trail exists, point at it instead of duplicating it.
+1. Dừng ở ranh giới an toàn. Hoàn tất bước nguyên tử hiện tại hoặc hoàn tác nó. Không mở việc mới, dừng/hủy các worker con đang chạy dở nếu cần.
+2. Không thực hiện thao tác không thể đảo ngược khi dừng (không mở PR mới, không push mới trừ khi đã có từ trước).
+3. Lưu bền vững tiến độ. Commit các thay đổi chưa lưu thành một commit `wip:` rõ ràng trên branch hiện tại để không mất việc. Nếu cây mã nguồn đang lỗi build/test, ghi rõ trong một dòng ở commit body.
+4. Viết resume note ra file (ví dụ `/tmp/<slug>-resume.md` hoặc đường dẫn quy định) gồm: intent, việc đang làm dở, phần đã xong và đã verify, trạng thái hiện tại, bước tiếp theo, các file chính và gotchas. Nếu đã có log **show-me-your-work**, trỏ tới file đó thay vì lặp lại.
 
-**Reply:** where you are in the loop, what's on disk versus still in your head (paths, no diff dumps), the commits you made and whether the tree is clean, and the first action on resume. This is a pause, not a final report.
+**Báo cáo:** đang dừng ở điểm nào trong vòng lặp, những gì đã nằm trên đĩa so với trạng thái phiên (chỉ đường dẫn, không dán diff dài), các commit đã tạo và trạng thái working tree, cùng hành động đầu tiên cần làm khi resume.

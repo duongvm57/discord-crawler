@@ -1,15 +1,15 @@
 ---
 name: principle-model-the-domain
-description: "Apply when writing stateful logic, or when code branches a lot or repeats a shape assumption across files."
+description: "Áp dụng khi viết stateful logic, hoặc khi code rẽ nhánh nhiều hay lặp lại giả định về data shape qua nhiều file."
 disable-model-invocation: true
 ---
 
 # Model the Domain
 
-Encode the domain in a data structure instead of scattering it across conditionals. The right structure makes invalid states unrepresentable and deletes branches.
+Mã hóa domain bằng cấu trúc dữ liệu thay vì rải điều kiện if/else khắp nơi. Cấu trúc đúng sẽ làm invalid states không biểu diễn được và tự động xóa bỏ nhiều nhánh rẽ.
 
-Reach for a state machine instead of scattered booleans or phase checks, a typed model instead of loose parameters, a map, registry, or discriminated union instead of branching spread across files, a reducer instead of ad hoc mutations, and an index, queue, or normalized collection where the access pattern calls for it.
+Dùng state machine thay cho nhiều boolean hoặc phase check rời rạc; dùng typed model thay cho tham số lỏng lẻo; dùng map, registry hoặc discriminated union thay cho branching trải dài nhiều file; dùng reducer thay cho mutation tùy tiện; và dùng index, queue hoặc normalized collection khi access pattern đòi hỏi.
 
-Do not force it. Keep boring code when the shape is clear, local, and unlikely to grow, and distrust an abstraction that adds indirection without removing branches or invalid states.
+Không ép dùng khi không cần. Giữ code đơn giản khi shape đã rõ ràng, cục bộ và ít phình to; luôn cảnh giác với abstraction thêm indirection mà không xóa bớt nhánh rẽ hay invalid states.
 
-The sign that you skipped this: a feature that grows an if/else chain by one more branch, or a second boolean that must stay in sync with the first.
+Dấu hiệu bạn đã bỏ qua nguyên tắc này: mỗi tính năng mới lại nối thêm một nhánh vào chuỗi if/else, hoặc thêm một boolean thứ hai phải luôn đồng bộ với boolean thứ nhất.

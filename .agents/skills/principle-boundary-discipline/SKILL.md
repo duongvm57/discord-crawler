@@ -1,11 +1,11 @@
 ---
 name: principle-boundary-discipline
-description: "Apply when wiring validation, error handling, or framework adapters. Concentrate guards at system boundaries (CLI, config, network, external APIs); trust internal types and keep business logic in pure functions."
+description: "Áp dụng khi viết validation, error handling hoặc framework adapters. Tập trung các guard tại system boundaries (CLI, config, network, external APIs); tin vào internal types và giữ business logic trong pure functions."
 disable-model-invocation: true
 ---
 
 # Boundary Discipline
 
-Validate, narrow types, and handle errors where data crosses a system boundary (CLI args, config files, external APIs, network). Inside, trust the types: no re-validation and no redundant nil checks. Parse raw data into domain types at the boundary, and keep transport and framework types out of the public surface. Business logic lives in pure functions with no framework dependencies. The shell that calls them is thin.
+Validate, thu hẹp kiểu (type narrowing) và xử lý lỗi ngay tại điểm dữ liệu đi qua system boundary (CLI args, config files, external APIs, network). Bên trong hệ thống, hãy tin vào types: không re-validate thừa và không kiểm tra nil/null lặp lại vô ích. Parse dữ liệu thô thành domain types ngay ở biên và giữ transport/framework types ra khỏi public surface. Business logic nằm trong pure functions không phụ thuộc framework; lớp shell gọi chúng phải thật mỏng.
 
-Two tests. Is this data crossing a boundary right now? If not, the validation is redundant. Can this be a pure function the shell just calls? If yes, extract it.
+Hai câu hỏi kiểm tra: dữ liệu này có đang đi qua system boundary ngay tại đây không? Nếu không, validation là dư thừa. Đoạn này có thể tách thành pure function để lớp shell chỉ việc gọi không? Nếu có, tách ra.

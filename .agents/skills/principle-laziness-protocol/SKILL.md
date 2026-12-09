@@ -1,10 +1,10 @@
 ---
 name: principle-laziness-protocol
-description: "Apply when refactoring, evaluating diff size, or tempted to add abstractions, layers, or signal threading. Bias toward deletion and the smallest change that solves the problem."
+description: "Áp dụng khi refactor, đánh giá kích thước diff, hoặc có xu hướng thêm abstraction, layer hay signal threading. Ưu tiên xóa bớt và chọn thay đổi nhỏ nhất giải quyết được vấn đề."
 disable-model-invocation: true
 ---
 
 # Laziness Protocol
 
-- **Consolidate decisions.** Do not repeat the same choice in several places. Put it behind one source of truth and pass the result as a simple flag.
-- **Minimize the diff.** Make the smallest change that solves the problem. Fewer lines beat "elegant" boilerplate.
+- **Gom điểm quyết định về một chỗ.** Không lặp lại cùng một quyết định ở nhiều nơi; đặt sau một source of truth duy nhất và truyền kết quả đi bằng một flag/value đơn giản.
+- **Tối thiểu hóa diff.** Thực hiện thay đổi nhỏ nhất giải quyết triệt để vấn đề. Ít dòng code rõ ràng luôn thắng boilerplate "đẹp mã".

@@ -1,25 +1,25 @@
 ### Perf issue
 
-**You own the measurement story. Plan, review, verify the numbers.** Tie every fix to a measurement, don't read source instead of measuring.
+**Bạn sở hữu câu chuyện đo đạc. Lên kế hoạch, review, xác minh số liệu.** Mọi bản sửa phải gắn với phép đo thực, không đọc code rồi đoán thay cho việc đo.
 
-1. Capture a baseline trace via the matching control skill. Vet the baseline, and each later number, with the **benchmark-checklist** skill.
-2. Trace the code to ground hypotheses. Don't claim a perf ceiling without running it first.
-   Try the performance mantras in order, cheapest first:
-   1. Don't do it. Stop work whose result nothing uses rather than cheapening it.
-   2. Do it, but don't do it again.
-   3. Do it less.
-   4. Do it later.
-   5. Do it when they're not looking.
-   6. Do it concurrently.
-   7. Do it cheaper.
+1. Thu thập baseline trace trên đúng bề mặt chạy thật. Kiểm định baseline và từng số liệu sau đó bằng skill **benchmark-checklist**.
+2. Trace mã nguồn để neo các giả thuyết. Không tuyên bố chạm trần hiệu năng khi chưa chạy thử.
+   Thử 7 nguyên lý tối ưu hiệu năng theo thứ tự rẻ nhất trước:
+   1. Đừng làm nữa (bỏ hẳn công việc mà không ai dùng kết quả thay vì tối ưu cho nó rẻ hơn).
+   2. Làm, nhưng đừng làm lại (cache/memoize hợp lý).
+   3. Làm ít hơn.
+   4. Làm muộn hơn (defer/lazy).
+   5. Làm lúc người dùng không chờ.
+   6. Làm đồng thời (concurrency).
+   7. Làm rẻ hơn (thuật toán/cấu trúc dữ liệu nhẹ hơn).
 
-   When an earlier mantra meets the target, stop.
-3. Plan the fix from the trace. If it crosses a function boundary, `architect` first. Delegate implementation to a subagent using your configured perf-issue model (default `claude-opus-5-5-xhigh-fast`). Pick each subagent's reasoning level for the job, per the Subagents section. Review the diff. Capture a post-fix trace.
-   Apply the **sequence-verifiable-units** principle skill, verifying each attempt before trying the next.
-4. Parse and compare the artifacts (JSON to sqlite, diff). "Inconclusive" or wrong-surface is not a pass. Flag it.
-5. Cite the measurement in the PR.
-6. Run **Opening a PR**.
+   Nếu nguyên lý ở trên đã đạt mục tiêu thì dừng ngay.
+3. Lên kế hoạch sửa từ trace. Nếu thay đổi vượt ranh giới hàm/module, dùng **architect** trước. Ủy quyền viết code cho worker Paseo (theo profile `AGENTS.md`). Review diff. Thu thập trace sau khi sửa.
+   Áp dụng **principle-sequence-verifiable-units**, kiểm chứng từng lượt thử trước khi sang lượt kế tiếp.
+4. Phân tích và so sánh artifact trước và sau (ví dụ JSON sang sqlite, diff). Kết quả "inconclusive" hoặc đo sai bề mặt không được tính là pass.
+5. Trích dẫn số liệu đo trong mô tả PR hoặc báo cáo handback.
+6. Chạy **Opening a PR**.
 
-For sustained improvement against a metric rather than a one-off fix, use the Hillclimb playbook (`playbooks/hillclimb.md`).
+Nếu cần cải thiện lặp nhiều vòng theo một metric thay vì sửa một lần, dùng playbook **Hillclimb** (`playbooks/hillclimb.md`).
 
-**Reply:** baseline number, post-fix number, delta, artifact path.
+**Báo cáo:** số baseline, số sau sửa, delta, đường dẫn artifact.

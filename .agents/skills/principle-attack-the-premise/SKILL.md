@@ -1,15 +1,15 @@
 ---
 name: principle-attack-the-premise
-description: "Apply when two or more fixes that share one premise have failed the same gate. Write the premise down and test it directly before you write another fix that assumes it."
+description: "Áp dụng khi hai hoặc nhiều bản sửa cùng chung một giả định (premise) đều fail cùng một gate. Viết rõ giả định đó ra và kiểm chứng trực tiếp trước khi viết thêm bản sửa nào dựa trên nó."
 disable-model-invocation: true
 ---
 
 # Attack the Premise
 
-When two or more fixes that share one premise have failed the same gate, suspect the premise, not the fixes.
+Khi hai hoặc nhiều bản sửa chia sẻ cùng một giả định đều fail cùng một gate, hãy nghi ngờ chính giả định đó chứ không phải các bản sửa.
 
-- Write the premise down: the one sentence every failed fix assumed.
-- Test it before the next fix. Find an observation that would come out differently if the premise were false, and make it. Look at how the failures are distributed, not only at how large they are.
-- If the evidence contradicts the premise, look for what the failures share that it did not predict. If one part always lands on the losing side, change what puts it there instead of adding a mechanism that cleans up after it.
+- Viết rõ giả định ra thành một câu duy nhất mà mọi bản sửa thất bại đều mặc nhiên tin là đúng.
+- Kiểm chứng trực tiếp giả định đó trước lần sửa tiếp theo. Tìm một quan sát sẽ cho kết quả khác đi nếu giả định sai, rồi thực hiện nó. Nhìn vào phân bố của các lỗi chứ không chỉ độ lớn của chúng.
+- Nếu bằng chứng bác bỏ giả định, tìm điểm chung giữa các thất bại mà giả định cũ không dự đoán được. Nếu một thành phần luôn rơi vào phía thua, sửa nguyên nhân đẩy nó vào đó thay vì thêm cơ chế dọn hậu quả phía sau.
 
-Do not start the next fix before the premise is written down and tested.
+Không bắt đầu lần sửa kế tiếp khi giả định chưa được viết ra và kiểm chứng.

@@ -1,11 +1,11 @@
 ---
 name: architect
-description: "Sketch types, signatures, and module structure before code, then stay in the loop while implementation fills in. Use for /architect, 'architect this', 'design this', or non-trivial work where jumping to code would lock in the wrong shape."
+description: "Phác thảo types, signatures và cấu trúc module trước khi viết code, rồi theo sát trong khi triển khai. Dùng cho /architect, 'architect this', 'design this', hoặc công việc phức tạp mà lao vào code ngay sẽ khóa cứng shape sai."
 disable-model-invocation: true
 ---
 
 # Architect
 
-Before writing code, trace every system the change touches, then sketch two different shapes for it (types, signatures, module boundaries) and pick the one where each piece of state has one owner, each task has one way to do it, and callers need to know least. Redesign instead of patching if workarounds repeat.
+Trước khi viết code, lần theo mọi thành phần hệ thống mà thay đổi chạm tới, phác thảo hai hình dạng kiến trúc khác nhau (types, signatures, module boundaries) và chọn phương án nơi mỗi mảnh state chỉ có một owner, mỗi tác vụ chỉ có một cách làm chuẩn, và caller cần biết ít thông tin nhất. Thiết kế lại thay vì chắp vá nếu các workaround lặp lại.
 
-For a large or contested design, run the **arena** skill instead of sketching alone.
+Với thiết kế lớn hoặc còn tranh cãi, chạy skill **arena** thay vì chỉ tự phác thảo một mình.

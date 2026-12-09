@@ -1,7 +1,7 @@
 ---
 name: bro
-description: Restate the last message in plain human language, with no jargon.
+description: Diễn đạt lại tin nhắn gần nhất bằng ngôn ngữ đời thường dễ hiểu, không dùng biệt ngữ kỹ thuật rườm rà.
 disable-model-invocation: true
 ---
 
-Restate your last message. Stop using jargon and speak coherently. State it more simply and concisely, like one human talking to another.
+Diễn đạt lại tin nhắn gần nhất của bạn. Bỏ hết thuật ngữ rườm rà, nói mạch lạc, ngắn gọn và tự nhiên như hai người nói chuyện trực tiếp với nhau.

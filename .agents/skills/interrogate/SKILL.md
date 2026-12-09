@@ -1,31 +1,33 @@
 ---
 name: interrogate
-description: "Use for \"interrogate\", \"adversarial review\", \"multi-model review\", \"challenge this\", \"stress test this code\", \"find blind spots\", or \"tear this apart\". Adversaries try to break a change or design, and only findings proven by a run survive."
+description: "Dùng cho 'interrogate', 'adversarial review', 'challenge this', 'stress test this code', 'find blind spots'. Các reviewer đối kháng tìm cách phá vỡ thay đổi hoặc thiết kế, và chỉ những finding chứng minh được bằng lần chạy thật mới được giữ lại."
 disable-model-invocation: true
 ---
 
-# Interrogate
+# Interrogate (bản Paseo)
 
-Adversaries try to break a change or a design. A finding survives only when a run proves it. Report the findings. Do not apply fixes.
+Các reviewer đối kháng (adversaries) tìm cách làm vỡ một thay đổi hoặc thiết kế. Một finding chỉ tồn tại khi có bằng chứng từ một lần chạy thật. Chỉ báo cáo findings, không tự ý sửa code sản phẩm.
 
 ## Frame
 
-The scope is what the user names. Otherwise it is the branch diff from its merge base with the base branch, through the working tree. State the intent with the **in-your-own-words** skill, from the user's message, the commits, and the PR description. Ask the user when the intent is unclear.
+Phạm vi là phần người dùng chỉ định; nếu không nêu thì lấy diff của branch hiện tại so với base branch (`main`), bao gồm cả working tree. Diễn đạt lại intent bằng skill **in-your-own-words** từ tin nhắn người dùng, commit và mô tả thay đổi. Chỉ hỏi người dùng khi intent thực sự mù mờ.
 
 ## Fan out
 
-Run Phase A steps 3 and 4 and Phase B of the **arena** skill, with four changes. Read the `interrogate reviewers` line in place of `arena runners`. Copy the scope's uncommitted changes into each worktree. Spawn each adversary as `generalPurpose`. In place of the arena task and rationale, give each adversary the scope, the intent, and this brief:
+Áp dụng Phase A (bước 3 và 4) và Phase B của skill **arena** qua Paseo (`create_workspace` tạo worktree cô lập + `create_agent` fresh-context với profile từ `AGENTS.md`), điều chỉnh như sau:
+- Sao chép cả thay đổi chưa commit vào từng worktree thử nghiệm nếu cần.
+- Giao cho mỗi adversary phạm vi, intent và brief sau:
 
-> Break this change. Prove each finding with a run against the real code, such as a failing test, a repro script, or command output that shows the wrong behavior. For a design or plan, run a prototype or probe the current tree. Keep repros in your own worktree. Report each finding with a title, the exact command, the output it printed, and the output the intent requires. Leave out anything you did not run. That covers style, naming, structure, and risks that need a future change to matter. No findings is a valid result.
+> Hãy tìm cách phá vỡ thay đổi này. Chứng minh từng finding bằng một lần chạy trên code thật (failing test, repro script, hoặc output lệnh chứng tỏ hành vi sai). Với thiết kế hoặc plan, chạy prototype hoặc probe trên mã nguồn hiện tại. Giữ mọi script repro trong worktree riêng của bạn. Báo cáo từng finding gồm: tiêu đề, lệnh chính xác đã chạy, output in ra, và output mà intent yêu cầu. Loại bỏ mọi thứ bạn chưa chạy thử (bao gồm góp ý style, đặt tên, cấu trúc thuần cảm tính hoặc rủi ro giả định tương lai). Không tìm thấy lỗi là một kết quả hợp lệ.
 
 ## Verify
 
-Verify each finding per arena Phase F by rerunning its command. Keep a finding when the output shows the failure and the failure breaks the intent. Drop the rest. Merge findings that share a root cause.
+Kiểm chứng lại từng finding theo Phase F của **arena** bằng cách tự chạy lại đúng lệnh đó. Chỉ giữ finding khi output thực sự cho thấy lỗi và lỗi đó phá vỡ intent. Loại bỏ phần còn lại. Gộp các finding có chung root cause.
 
-Skip arena Phases C, D, and E. Adversaries find different failures, so the verdict keeps every verified finding, not one adversary's list.
+Bỏ qua Phase C, D và E của arena: các adversary tìm ra các lỗi khác nhau nên tổng hợp giữ mọi finding đã được xác minh.
 
-## Output
+## Đầu ra
 
-- **Intent**: the restatement.
-- **Findings**: for each verified finding, the command, its output, how it breaks the intent, and the adversaries that found it. Say "no verified findings" when none survive.
-- **Dropped**: for each adversary, the count of dropped findings and why.
+- **Intent:** bản diễn đạt lại mục tiêu.
+- **Findings:** mỗi finding đã xác minh kèm lệnh, output, cách nó phá intent, và adversary nào tìm ra (ghi "không có finding được xác minh" nếu không còn mục nào).
+- **Dropped:** với mỗi adversary, số finding bị loại và lý do.

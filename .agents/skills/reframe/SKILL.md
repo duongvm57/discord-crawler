@@ -1,16 +1,18 @@
 ---
 name: reframe
-description: "Teach the expert words for what the operator is building, borrow words from neighboring fields that solved the same problem, then rewrite their description with them. Use for /reframe."
+description: "Cung cấp đúng thuật ngữ chuyên ngành cho thứ operator đang xây dựng, mượn khái niệm từ các lĩnh vực lân cận đã giải bài toán tương tự, rồi viết lại mô tả của họ bằng các thuật ngữ đó. Dùng cho /reframe."
 disable-model-invocation: true
 ---
 
-Teach the operator the expert words for what they are building. Start from their own files, code and description, not a summary.
+# Reframe
 
-If their description could name more than one problem, first list the two or three problems it could be, each with the one term that names it and the sign that would tell it apart from the others. Then teach the words for the most likely one and say why you picked it.
+Cung cấp đúng thuật ngữ chuyên ngành cho thứ người dùng đang xây dựng. Bắt đầu từ file, mã nguồn và mô tả gốc của họ, không bắt đầu từ bản tóm tắt sẵn.
 
-1. Give 8 to 12 terms, ranked by how much each would change what gets built. For each, give the word and its meaning in one plain sentence, the part of their description it names, one real project, paper or system that uses it that way, with a link, and what it lets them ask an agent for.
-2. Pick 2 or 3 neighboring fields that solved the same shape of problem under other names. For each, say what carries over, where the analogy breaks, and which terms come back.
-3. Name what they didn't mention but should care about.
-4. Rewrite their description with the new words.
+Nếu mô tả của họ có thể ứng với nhiều hơn một bài toán, trước tiên liệt kê 2 đến 3 bài toán khả dĩ, mỗi bài toán kèm thuật ngữ định danh và dấu hiệu phân biệt, rồi chọn bài toán khả dĩ nhất và giải thích lý do.
 
-Open every link and confirm it uses the term that way. Cut any citation you can't confirm. No padding.
+1. Đưa ra 8 đến 12 thuật ngữ chuyên ngành (giữ nguyên thuật ngữ tiếng Anh chuẩn), xếp hạng theo mức độ tác động tới cách xây dựng hệ thống. Mỗi mục gồm: thuật ngữ và nghĩa trong một câu ngắn, phần nào trong mô tả của họ tương ứng với nó, một dự án/paper/hệ thống thật dùng đúng thuật ngữ đó (kèm link đã kiểm tra), và thuật ngữ đó giúp họ yêu cầu agent làm gì chính xác hơn.
+2. Chọn 2 đến 3 lĩnh vực lân cận đã giải bài toán cùng hình dạng dưới tên gọi khác; nêu rõ điểm áp dụng được, điểm phép tương tự bị gãy, và thuật ngữ nào mang về dùng được.
+3. Chỉ ra những yếu tố người dùng chưa nhắc tới nhưng cần quan tâm.
+4. Viết lại mô tả ban đầu của họ bằng bộ thuật ngữ chuẩn mới.
+
+Mở và xác nhận mọi đường link có thật và dùng đúng thuật ngữ; cắt bỏ mọi trích dẫn không xác minh được. Không viết đệm.

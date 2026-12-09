@@ -1,14 +1,14 @@
 ---
 name: principle-explain-the-number
-description: "Apply before you measure, and before you trust, report, or act on a number you measured: a speedup, a regression, a throughput, a latency, or an eval result. Find what limits it, and rule out that it measured something other than the work you think."
+description: "Áp dụng trước khi đo, và trước khi tin, báo cáo hoặc hành động theo một con số đo được (speedup, regression, throughput, latency, eval result). Tìm nhân tố giới hạn (limiter) và loại trừ khả năng phép đo đang đo nhầm thứ khác."
 disable-model-invocation: true
 ---
 
 # Explain the Number
 
-- **Write the decision before you run.** Name the result that would change it, and the noise floor. Stop when the run-to-run spread is larger than the effect.
-- **Ask "why not double?"** Name the resource or code path that bounds the result, from a profile or counters taken during a run. A guess from reading the code is not a limiter.
-- **List what else the number could be measuring** (errors, skipped or cached work, code that never ran, an untuned side, noise, a piece too small to matter) and rule out each one with evidence.
-- **Keep the run count, the spread, and the limiter with the number.**
+- **Chốt quyết định trước khi chạy đo.** Ghi rõ mức kết quả nào sẽ thay đổi quyết định và mức noise floor. Dừng lại nếu độ dao động giữa các lần chạy (run-to-run spread) lớn hơn hiệu ứng đo được.
+- **Hỏi "tại sao không nhanh gấp đôi?"** Chỉ ra đúng tài nguyên hoặc code path đang giới hạn kết quả dựa trên profile hoặc counter đo trong lúc chạy. Đoán bằng cách đọc code không phải là limiter.
+- **Liệt kê những thứ khác mà con số có thể đang vô tình đo** (lỗi bị nuốt, công việc bị skip hoặc dính cache, nhánh code chưa từng chạy, phía đối chứng chưa được tối ưu, nhiễu, phần công việc quá nhỏ không đáng kể) và loại trừ từng khả năng bằng bằng chứng.
+- **Luôn đính kèm số lần chạy, độ dao động (spread) và limiter cùng với con số.**
 
-For a performance number, run the [benchmark-checklist](../benchmark-checklist/SKILL.md) skill. For an eval result, ask whether every run did the task, whether the gap holds across trials and models, and whether the scenario matters.
+Với chỉ số hiệu năng, chạy skill [benchmark-checklist](../benchmark-checklist/SKILL.md). Với kết quả eval, kiểm tra xem mọi lượt có thực sự làm đúng task không, chênh lệch có giữ vững qua nhiều lượt và cấu hình không, và kịch bản đó có ý nghĩa thực tế không.

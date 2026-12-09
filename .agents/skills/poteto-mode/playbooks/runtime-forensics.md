@@ -1,11 +1,11 @@
 ### Runtime forensics
 
-**You own the diagnosis. Instrument the live process, don't theorize from source.** The deliverable is a cited diagnosis, not a fix.
+**Bạn sở hữu bản chẩn đoán. Gắn instrumentation lên tiến trình đang chạy thật, không suy đoán chay từ mã nguồn.** Đầu ra là chẩn đoán có dẫn chứng, không phải bản sửa.
 
-1. Capture the live signal on the matching surface via the control skill: a CPU profile for a spinning process, a heap snapshot for a leak, a CDP trace for a visual glitch. A real artifact, not a guess.
-2. Reduce the artifact to the smoking gun: the function on the hot path, the retainer chain from the leaked object to a GC root, the loop firing without input. Parse large artifacts in a subagent (the **guard-the-context-window** principle skill), keep the reduced finding in the main thread. Pick each subagent's reasoning level for the job, per the Subagents section.
-3. Prove the mechanism before believing it. Inject instrumentation via CDP eval on the running process, or hotfix the live code without reloading, to confirm the hypothesis cheaply.
-4. Map the finding back to source: file, symbol, the line that allocates or schedules.
-5. Throughput checkpoint stays one line: `throughput checkpoint: n/a, read-only forensics`.
+1. Thu thập tín hiệu sống trên đúng bề mặt chạy thật: CPU profile cho tiến trình spin, heap snapshot cho memory leak, CDP trace cho lỗi giao diện/render. Phải là artifact thật, không đoán.
+2. Rút gọn artifact về bằng chứng cốt lõi (smoking gun): hàm nằm trên hot path, retainer chain từ object bị leak tới GC root, vòng lặp chạy liên tục không có input. Đẩy việc phân tích artifact dung lượng lớn cho worker Paseo (**principle-guard-the-context-window**), chỉ giữ kết luận rút gọn ở luồng chính.
+3. Chứng minh cơ chế (mechanism) trước khi tin. Chèn instrumentation qua CDP eval trên tiến trình đang chạy hoặc thử nghiệm trực tiếp để xác nhận giả thuyết nhanh.
+4. Ánh xạ kết quả về đúng mã nguồn: file, symbol, dòng cấp phát hoặc lập lịch.
+5. Throughput checkpoint giữ 1 dòng: `throughput checkpoint: n/a, read-only forensics`.
 
-**Reply:** the signal captured, the reduced finding, how you proved the mechanism, the source location, artifact paths. No fix unless asked. Hand back to Bug fix or Perf once the cause is known.
+**Báo cáo:** tín hiệu đã thu, kết luận rút gọn, cách chứng minh cơ chế, vị trí trong mã nguồn, đường dẫn artifact. Không tự sửa trừ khi được yêu cầu; sau khi rõ nguyên nhân thì chuyển sang **Bug fix** hoặc **Perf issue**.

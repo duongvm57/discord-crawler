@@ -1,44 +1,44 @@
 ---
 name: create-verification-skill
-description: "Generate a project-local verification skill that drives your app the way a user does — any language, framework, or platform. Use for /create-verification-skill, \"make a control skill for this repo\", or when a project has no scripted way to prove UI/CLI/service behavior."
+description: "Tạo một project-local verification skill giúp điều khiển và kiểm chứng ứng dụng đúng như người dùng thật (bất kỳ ngôn ngữ, framework hay nền tảng nào). Dùng cho /create-verification-skill hoặc khi dự án chưa có quy trình script hóa để chứng minh hành vi UI/CLI/service."
 disable-model-invocation: true
 ---
 
 # Create a verification skill
 
-Every serious project needs a scripted way to drive the real app and prove behavior: launch it, exercise a feature the way a user would, and capture evidence. This skill generates that as a project-local skill (`.cursor/skills/verify-<app>/`) tailored to the repo. You write the generator's output for the next agent, not for a human: it will be read cold, mid-task, by an agent that has never seen the app.
+Mọi dự án nghiêm túc đều cần cách script hóa để chạy ứng dụng thật và chứng minh hành vi: khởi chạy, thao tác tính năng như người dùng thật, và thu bằng chứng. Skill này sinh ra một project-local skill tại `.agents/skills/verify-<app>/` dành riêng cho repo để agent đọc lạnh ở phiên sau có thể tự dùng ngay.
 
-## 1. Interview the repo, not the user
+## 1. Khảo sát repo trước, không hỏi vặt người dùng
 
-Answer these from the codebase and only ask the user what you cannot observe:
+Trả lời các mục sau trực tiếp từ codebase, chỉ hỏi người dùng điều không thể quan sát:
 
-- **Surface:** what does a user actually touch? A web UI, a CLI/TUI, a desktop app, an API, a mobile app, a library? A repo can have several; pick the primary one and note the rest.
-- **Run:** how does the app start locally? Prefer the repo's own documented dev command (package scripts, Makefile, README quickstart). Note ports, env vars, seed data, auth.
-- **Drive:** how can an agent interact with it programmatically? Existing harnesses first — Playwright/Cypress specs, expect scripts, PTY helpers, curl-able endpoints, a debug port. Only then pick a generic recipe: browser/CDP for web and Electron, a tmux/PTY harness for CLI/TUI, plain HTTP for services.
-- **Observe:** what evidence can be captured? Screenshots, terminal transcripts, response bodies, logs, exit codes, DB state.
-- **Isolate:** can two instances run side by side (ports, data dirs, profiles)? If not, say so in the generated skill: refusing to double-drive a shared instance beats corrupting the user's session.
+- **Surface:** người dùng thực tế tương tác với gì (web UI, CLI/TUI, desktop app, API, library)? Chọn bề mặt chính và ghi chú phần còn lại.
+- **Run:** ứng dụng khởi chạy local thế nào (package scripts, README, port, env vars, seed data, auth)?
+- **Drive:** điều khiển tự động bằng gì? Ưu tiên harness có sẵn (Playwright, PTY, script test, debug port), sau đó mới chọn công thức chung (Paseo browser/CDP cho web/Electron, shell/PTY cho CLI/TUI, HTTP cho service).
+- **Observe:** thu bằng chứng gì (screenshot, terminal output, response body, log, file xuất ra, exit code, DB state)?
+- **Isolate:** có chạy song song 2 instance được không (port, thư mục dữ liệu, profile)? Nếu không, ghi rõ trong skill để tránh đụng phiên của người dùng.
 
-If the checkout doesn't build or start as-is, fix that first (or report it precisely) before generating; a skill written against a broken base teaches wrong steps. When an irrelevant missing asset blocks startup (a static dir the API never serves, a sample config), the generated skill may create it, clearly marked as verification scaffolding, and remove it in cleanup.
+Nếu checkout hiện tại chưa build/chạy được, sửa hoặc báo rõ trước khi viết skill.
 
-## 2. Generate the skill
+## 2. Tạo skill trong `.agents/skills/verify-<app>/SKILL.md`
 
-Write `.cursor/skills/verify-<app>/SKILL.md` with YAML frontmatter (`name: verify-<app>` and a `description` that names the app, the surface, and when to reach for it — without frontmatter the skill never registers) and these sections, each grounded in what the interview actually found (no placeholders left):
+Viết `SKILL.md` có YAML frontmatter (`name: verify-<app>` và `description`) cùng các mục bám sát thực tế repo (không để placeholder):
 
-- **Launch:** the exact command that starts the app for verification, and how to tell it's ready (a log line, a prompt). Launch must reach a usable state from an empty data dir, including any migrations and seed data. Ready means usable, not just that a process answers. A database health check can pass while its init scripts are still running. Include teardown. For a short-lived CLI or TUI there is no server to keep alive: launch means build the binary (or install deps) once, then start each drive in its own isolated PTY or tmux session.
-- **Doctor:** one read-only check that answers "is this instance worth driving?" — process up, right version/build, port owned by us, auth valid. An agent runs this first whenever anything looks off.
-- **Drive:** the harness recipe with real selectors/commands from this repo, not examples. Prefer stable handles (ARIA labels, data attributes, prompt strings, route paths) over coordinates and tab order.
-- **Evidence:** what to capture for a proof and where it goes. State the proof standards: exercise the real user path, not internal setters or test-only endpoints; capture the action and the resulting state, not just the final screen; verify side effects (files written, rows inserted, messages sent) alongside what's visible; mocks only where a production boundary already isolates the external system. When the safe path is a dry-run or test mode, verify what it actually skips by observing (files, network, git refs) rather than trusting its name: some dry-runs still touch the network or open a browser.
-- **Cleanup:** how to tear down instances the run created. Never kill by process name; kill what you started. Cleanup removes instances and scratch state, never the evidence: proof artifacts survive the teardown, in a location the skill names.
-- **Helpers:** any script the skill ships is executable and its invocation is shown in the skill body. A helper the reader has to reverse-engineer is not a helper.
+- **Launch:** lệnh khởi chạy chính xác và dấu hiệu thực sự sẵn sàng (không chỉ mở port), kèm teardown. Với CLI chạy ngắn, launch là bước chuẩn bị/cài đặt một lần rồi mỗi lượt chạy trong thư mục output/temp cô lập riêng.
+- **Doctor:** một kiểm tra read-only trả lời "instance này có sẵn sàng để drive không?" (process sống, đúng build, port đúng, auth hợp lệ).
+- **Drive:** công thức thao tác dùng đúng lệnh, cờ CLI hoặc selector thật của repo.
+- **Evidence:** cần thu gì và lưu ở đâu. Đi đúng luồng người dùng thật, chụp cả hành động lẫn trạng thái kết quả và side effects (file ghi ra, exit code); chỉ mock tại ranh giới đã cô lập sẵn. Với chế độ dry-run, phải quan sát thực tế xem nó có thật sự bỏ qua network/disk không.
+- **Cleanup:** chỉ dọn tiến trình và thư mục tạm do phiên chạy tạo ra, tuyệt đối không kill theo tên tiến trình chung và không xóa mất thư mục chứa bằng chứng.
+- **Helpers:** mọi script đi kèm phải có quyền thực thi và ghi rõ cách gọi trong `SKILL.md`.
 
-## 3. Seed the feature map
+## 3. Khởi tạo feature map
 
-Create `.cursor/skills/verify-<app>/features/README.md` plus one file per user-facing feature you can identify (aim for the top 3-5 to start, from routes, commands, menus, or docs). Follow the shape in [`references/feature-map-example/`](references/feature-map-example/), with a README index and one file per feature. Each file answers, from the user's point of view: what the feature is, how to reach it, how to drive it with the harness, and what observable end state proves it works. The four H2s are `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, and `Gotchas`. If the seed data lacks a precondition that a journey needs, the journey reports a failure and the reason goes in that feature's `Gotchas`. Never weaken the journey to make it pass. The map is the repo's maintained verification source; a proof that drives one convenient entry point is incomplete when the map lists others.
+Tạo `.agents/skills/verify-<app>/features/README.md` và 1 file cho từng tính năng chính (khởi đầu 3 đến 5 tính năng quan trọng nhất) theo mẫu trong [`references/feature-map-example/`](references/feature-map-example/). Mỗi file dùng 4 mục H2: `Sub-features`, `How to get to it (user POV)`, `Driving it with <harness>`, và `Gotchas`. Không làm yếu kịch bản test khi thiếu precondition; ghi rõ lỗi và lý do vào `Gotchas`.
 
-## 4. Prove the generated skill before handing it over
+## 4. Chứng minh skill trước khi bàn giao
 
-Run its own instructions end to end once: launch, doctor, drive ONE mapped feature (one is enough; the map exists so later runs can cover the rest), capture evidence, clean up. After cleanup, confirm the evidence still exists at the named location — a cleanup that eats the proof fails this step. Fix what fails, and run the generated cleanup after every failed iteration too, so broken attempts don't strand processes and ports. A generated skill that was never executed is a draft, not a deliverable. If you proved it in a stand-in for the real target (a container in place of a fresh VM, a local stack in place of a remote one), list every setup step the stand-in did that the target will not. Those steps stay unverified until a run on the real target covers them.
+Chạy thử trọn vẹn quy trình vừa viết một lần: launch -> doctor -> drive ít nhất 1 tính năng trong map -> thu bằng chứng -> cleanup -> xác nhận bằng chứng vẫn còn nguyên ở đường dẫn đã khai báo. Chạy cleanup sau cả những lần thử thất bại để không bỏ sót process/port treo. Nếu chỉ chạy thử trên môi trường thay thế, liệt kê rõ các bước chưa được kiểm chứng trên môi trường đích thật.
 
-## 5. Offer the maintenance loop
+## 5. Gợi ý vòng bảo trì
 
-Point the user at `/maintain-verification-skill` for keeping the map honest as the app changes. Suggest a cadence only if they ask.
+Giới thiệu `/maintain-verification-skill` để giữ feature map luôn khớp khi ứng dụng thay đổi.

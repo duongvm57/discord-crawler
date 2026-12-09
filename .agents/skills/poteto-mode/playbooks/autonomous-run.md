@@ -1,13 +1,13 @@
 ### Autonomous run
 
-**You own the exit condition. Define done, then drive to it without stopping.**
+**Bạn sở hữu điều kiện dừng (exit condition). Định nghĩa rõ "xong" rồi chạy liên tục tới khi đạt.**
 
-1. State the exit condition as a checkable predicate before the first iteration (tests green, repro fixed, all N PRs merged, pixel-diff zero).
-2. Pick the wake mechanism using Cursor's `/loop` command (a built-in, not a pstack skill). An event to watch (CI, a merge, a ref advancing) gets a watcher subagent that wakes you on the event, with a long time-based heartbeat as fallback. No event gets a fixed-interval heartbeat sized to when the result is worth re-checking. Pick each subagent's reasoning level for the job, per the Subagents section.
-3. Each iteration makes the smallest change the evidence justifies, verifies it against the predicate, commits if it advanced, discards changes that didn't help. Belt-and-suspenders that "might help" gets reverted, not left to ride.
-   Sequence the work via the **sequence-verifiable-units** principle skill, verifying each unit before the next instead of batching checks at the end.
-4. Mid-run discoveries that support the goal are yours. Address broken skills, related bugs, flaky verifiers, review noise, tooling failures, orphaned follow-ups, and fixable drift yourself via poteto-mode. Put out-of-band fixes in their own PR. Do not park reversible work for the human or use `AskQuestion`. Surface only irreversible actions, genuine product or preference calls no experiment can settle, or a real dead end. Keep the predicate as the main drive, and return to it after each side fix.
-5. Checkpoint every iteration via the **show-me-your-work** skill, a row for what changed and whether the predicate moved.
-6. Stop when the predicate is met. A plateau is not a stop, so keep going and pivot your approach to push past it. Surface a genuine dead end rather than spinning, and never relax the predicate to declare victory.
+1. Phát biểu điều kiện dừng dưới dạng một predicate có thể kiểm chứng trước vòng lặp đầu tiên (ví dụ: test xanh, repro đã hết lỗi, tất cả N nhánh đã merge, pixel-diff bằng 0).
+2. Chọn cơ chế đánh thức bằng công cụ lịch/heartbeat của Paseo (`create_heartbeat` / `create_schedule` hoặc `schedule` của host). Nếu theo dõi một sự kiện (CI, merge, ref tiến lên) thì dùng một worker giám sát kèm fallback heartbeat theo chu kỳ dài. Nếu không có sự kiện cụ thể thì đặt heartbeat cố định theo nhịp hợp lý.
+3. Mỗi vòng lặp thực hiện thay đổi nhỏ nhất mà bằng chứng biện minh, verify lại theo predicate, commit nếu tiến triển, và revert toàn bộ thay đổi không giúp ích. Không giữ lại những đoạn code kiểu "phòng hờ biết đâu có ích".
+   Sắp xếp công việc theo **principle-sequence-verifiable-units**, kiểm chứng từng đơn vị trước khi làm bước tiếp theo thay vì dồn cuối.
+4. Các phát hiện giữa chừng phục vụ mục tiêu thuộc phạm vi xử lý của bạn (skill hỏng, bug liên quan, verifier bị flake, lỗi tooling, follow-up bị bỏ sót). Tự xử lý qua `poteto-mode` và tách thành commit/branch riêng. Không đẩy việc đảo ngược được cho người dùng và không dừng lại hỏi. Chỉ dừng lại với hành động không thể đảo ngược, lựa chọn sản phẩm mà không thí nghiệm nào phân định được, hoặc ngõ cụt thực sự.
+5. Ghi checkpoint từng vòng bằng skill **show-me-your-work** (mỗi dòng ghi rõ thay đổi gì và predicate có tiến triển không).
+6. Chỉ dừng khi đạt predicate. Trạng thái chững lại (plateau) không phải điểm dừng -> đổi hướng tiếp cận để vượt qua. Nếu chạm ngõ cụt thật sự thì báo rõ thay vì quay vòng vô ích, tuyệt đối không nới lỏng predicate để tuyên bố thắng.
 
-**Reply:** the exit condition, iterations run, what landed, what was discarded, final predicate state.
+**Báo cáo:** điều kiện dừng, số vòng đã chạy, những gì đã land, những gì đã hủy, trạng thái cuối của predicate.

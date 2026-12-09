@@ -1,9 +1,10 @@
-### Opening a PR
+### Opening a PR (hoặc hoàn tất branch local)
 
-Invoked at the end of every other playbook.
+Được gọi ở cuối các playbook triển khai code.
 
-Work from a git worktree off trunk, and keep unrelated work out of it. Rebase into small, landable commits. Run `/deslop` from `cursor-team-kit` over the diff before commit.
+Làm việc trên một Git worktree tách từ trunk (`main`), không trộn thay đổi ngoài scope. Rebase thành các commit nhỏ, gọn, có thể land độc lập. Trước khi commit, tự rà diff bỏ code/comment thừa và chạy skill **no-comments** + **typescript-best-practices** (nếu là code TypeScript).
 
-Title: `type(scope): subject`, naming a real symbol when one carries the change. Body: a one-minute briefing under 40 lines with these `##` headings in order, dropping empty ones: `## Why`, `## What changed`, `## Scope`, `## Tradeoffs` (only rejected alternatives a reviewer would otherwise ask about), `## Blast Radius`, `## Verification`.
+Tiêu đề: `type(scope): subject`, nêu tên symbol thực nếu thay đổi xoay quanh symbol đó. Nội dung tóm tắt dưới 40 dòng gồm đúng các mục `##` theo thứ tự (bỏ mục trống): `## Why`, `## What changed`, `## Scope`, `## Tradeoffs` (chỉ nêu phương án đã loại bỏ mà reviewer có thể thắc mắc), `## Blast Radius`, `## Verification`.
 
-Stack follow-ups by base branch. Open PRs ready, through the run's PR tool with `draft: false`. Without one, use `gh pr create` without `--draft`, or `origin pr create --status open` when Origin's CLI resolves the repository. Opening a PR does not start a babysit.
+- **Khi repo có remote:** xếp chồng follow-up theo base branch và mở PR ở trạng thái sẵn sàng review (`gh pr create` không có `--draft`). Mở PR không tự động bắt đầu babysit.
+- **Khi repo làm việc local (không có remote):** đảm bảo working tree sạch trên branch worktree, giữ commit SHA cố định để fresh-context reviewer kiểm tra, và trả nguyên văn khối tóm tắt dưới 40 dòng trên trong báo cáo handback cho Lead.
