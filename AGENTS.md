@@ -11,3 +11,4 @@ This repository runs under `.agents/skills/poteto-mode/SKILL.md`.
 - Every slice gets a fresh-context review before merge into `main`. Reviewers are read-only and never share author context.
 - Fixes and follow-ups go to fresh agents by default unless preserving uncommitted checkout state is needed.
 - Security invariant: Discord `Authorization` and `X-*` headers stay in memory only and never appear on disk, in logs, in stdout/stderr, or in error messages.
+- Language: All worker kickoffs, progress reports, reviews, and handbacks are written in Vietnamese (keep technical/academic terms in English).
