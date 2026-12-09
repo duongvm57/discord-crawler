@@ -13,7 +13,6 @@ const DEFAULT_MAX_RETRIES = 3;
 const DEFAULT_RETRY_BASE_DELAY_MS = 500;
 const MAX_RETRY_DELAY_MS = 5_000;
 const MAX_GUILD_PAGES = 20;
-const MAX_ARCHIVED_THREAD_PAGES = 100;
 const ARCHIVED_THREADS_PAGE_LIMIT = 100;
 const GUILDS_PAGE_LIMIT = 200;
 
@@ -327,7 +326,7 @@ function parseRetryAfterMs(response: RawApiResponse<unknown>): number | undefine
 }
 
 function isServerErrorStatus(status: number): boolean {
-  return status === 500 || status === 502 || status === 503 || status === 504;
+  return status >= 500 && status <= 599;
 }
 
 export class CdpDiscordApiClient implements DiscordApiClient {
@@ -394,10 +393,10 @@ export class CdpDiscordApiClient implements DiscordApiClient {
   async listArchivedThreads(channelId: string, kind: 'public' | 'private' = 'public'): Promise<DiscordThread[]> {
     const threads: DiscordThread[] = [];
     const seenThreadIds = new Set<string>();
-    const seenPageSignatures = new Set<string>();
+    const seenCursors = new Set<string>();
     let before: string | undefined;
 
-    for (let page = 0; page < MAX_ARCHIVED_THREAD_PAGES; page += 1) {
+    for (;;) {
       const body = await this.request(appendQuery(
         `/api/v9/channels/${encodeURIComponent(channelId)}/threads/archived/${kind}`,
         { limit: ARCHIVED_THREADS_PAGE_LIMIT, before },
@@ -414,16 +413,14 @@ export class CdpDiscordApiClient implements DiscordApiClient {
       }
 
       const hasMore = record.has_more === true;
-      const lastThread = batch[batch.length - 1];
-      const nextBefore = lastThread?.archiveTimestamp;
+      const nextBefore = batch[batch.length - 1]?.archiveTimestamp;
       if (!hasMore || batch.length === 0 || nextBefore === undefined || !addedNewThread) {
         break;
       }
-      const pageSignature = `${batch[0]?.id ?? ''}:${lastThread?.id ?? ''}:${batch.length}`;
-      if (seenPageSignatures.has(pageSignature)) {
+      if (nextBefore === before || seenCursors.has(nextBefore)) {
         break;
       }
-      seenPageSignatures.add(pageSignature);
+      seenCursors.add(nextBefore);
       before = nextBefore;
     }
 

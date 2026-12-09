@@ -200,6 +200,69 @@ test('listArchivedThreads dừng an toàn khi server lặp cùng trang', async (
   assert.equal(executor.paths.length, 2);
 });
 
+test('listArchivedThreads crawl đủ hơn 100 trang khi cursor vẫn tiến', async () => {
+  const pageCount = 120;
+  const timestampFor = (index: number) => new Date(Date.UTC(2025, 0, 10, 0, 0, 0) - index * 1_000).toISOString();
+  const entries = Array.from({ length: pageCount }, (_value, index) => response(200, {
+    threads: [thread(`thread-${index + 1}`, timestampFor(index))],
+    has_more: index < pageCount - 1,
+  }));
+  const { client, executor } = clientFor(entries);
+
+  const threads = await client.listArchivedThreads('channel-1');
+
+  assert.equal(threads.length, pageCount);
+  assert.equal(new Set(threads.map((entry) => entry.id)).size, pageCount);
+  assert.equal(executor.paths.length, pageCount);
+  assert.equal(executor.paths[0], '/api/v9/channels/channel-1/threads/archived/public?limit=100');
+  assert.equal(executor.paths[pageCount - 1]?.includes('before='), true);
+});
+
+test('listArchivedThreads dừng an toàn khi cursor mới không tiến dù vẫn có thread mới', async () => {
+  const staleTimestamp = '2025-01-02T00:00:00.000Z';
+  const { client, executor } = clientFor([
+    response(200, {
+      threads: [thread('thread-1', staleTimestamp)],
+      has_more: true,
+    }),
+    response(200, {
+      threads: [thread('thread-2', staleTimestamp)],
+      has_more: true,
+    }),
+    response(200, {
+      threads: [thread('thread-3', '2025-01-01T00:00:00.000Z')],
+      has_more: true,
+    }),
+  ]);
+
+  const threads = await client.listArchivedThreads('channel-1');
+
+  assert.deepEqual(threads.map((entry) => entry.id), ['thread-1', 'thread-2']);
+  assert.equal(executor.paths.length, 2);
+});
+
+test('listArchivedThreads dừng an toàn khi server xoay vòng cursor đã đi qua', async () => {
+  const { client, executor } = clientFor([
+    response(200, {
+      threads: [thread('thread-1', '2025-01-03T00:00:00.000Z')],
+      has_more: true,
+    }),
+    response(200, {
+      threads: [thread('thread-2', '2025-01-02T00:00:00.000Z')],
+      has_more: true,
+    }),
+    response(200, {
+      threads: [thread('thread-3', '2025-01-03T00:00:00.000Z')],
+      has_more: true,
+    }),
+  ]);
+
+  const threads = await client.listArchivedThreads('channel-1');
+
+  assert.deepEqual(threads.map((entry) => entry.id), ['thread-1', 'thread-2', 'thread-3']);
+  assert.equal(executor.paths.length, 3);
+});
+
 test('fetchMessages clamp limit, encode query params và strip reactions đệ quy', async () => {
   const { client, executor } = clientFor([
     response(200, [rawMessage('m1')]),
@@ -285,6 +348,37 @@ test('5xx retry exponential backoff rồi thành công', async () => {
 
   await client.listDmChannels();
   assert.deepEqual(sleeps, [500, 1_000]);
+});
+
+test('mọi 5xx gồm 501, 520 và 522 đều retry rồi thành công', async () => {
+  for (const status of [501, 520, 522]) {
+    const sleeps: number[] = [];
+    const { client, executor } = clientFor([
+      response(status, {}),
+      response(200, []),
+    ], sleeps);
+
+    await client.listDmChannels();
+
+    assert.deepEqual(sleeps, [500]);
+    assert.equal(executor.paths.length, 2);
+  }
+});
+
+test('5xx ngoài whitelist cũ vượt retry limit ném API_HTTP_ERROR kèm status', async () => {
+  const sleeps: number[] = [];
+  const { client, executor } = clientFor([
+    response(520, {}),
+    response(520, {}),
+  ], sleeps, 1);
+
+  const error = await client.listDmChannels().catch((caught: unknown) => caught);
+
+  assert.equal(error instanceof DiscordApiError, true);
+  assert.equal((error as DiscordApiError).code, 'API_HTTP_ERROR');
+  assert.equal((error as DiscordApiError).status, 520);
+  assert.deepEqual(sleeps, [500]);
+  assert.equal(executor.paths.length, 2);
 });
 
 test('5xx vượt retry limit ném API_HTTP_ERROR kèm status', async () => {

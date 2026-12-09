@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import { lookup } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
 import { connect as connectTcp, isIP } from 'node:net';
 import { promisify } from 'node:util';
@@ -66,10 +67,13 @@ export interface CdpTransport {
 export type TextFileReader = (path: string) => Promise<string>;
 export type ExecFileRunner = (command: string, args: string[]) => Promise<{ stdout: string; stderr: string }>;
 export type CdpProbe = (host: string, port: number) => Promise<boolean>;
+export type LookupHostResult = string | { address: string };
+export type LookupHost = (host: string) => Promise<LookupHostResult>;
 
 export interface HostResolutionDependencies {
   env?: Record<string, string | undefined>;
   probeHost?: CdpProbe;
+  lookupHost?: LookupHost;
   isWsl?: () => boolean | Promise<boolean>;
   readFile?: TextFileReader;
   execFile?: ExecFileRunner;
@@ -96,6 +100,38 @@ const defaultExecFileRunner: ExecFileRunner = async (command, args) => {
 };
 
 const defaultTextFileReader: TextFileReader = async (path) => readFile(path, 'utf8');
+
+const defaultLookupHost: LookupHost = async (host) => lookup(host);
+
+export type CdpHostKind = 'localhost' | 'ipv4' | 'ipv6' | 'hostname';
+
+export function normalizeCdpHostInput(host: string): string {
+  const trimmed = host.trim();
+  if (trimmed.length > 2 && trimmed.startsWith('[') && trimmed.endsWith(']')) {
+    return trimmed.slice(1, -1);
+  }
+  return trimmed;
+}
+
+export function classifyCdpHost(host: string): CdpHostKind {
+  const normalized = normalizeCdpHostInput(host);
+  if (normalized.toLowerCase() === 'localhost') {
+    return 'localhost';
+  }
+  const ipVersion = isIP(normalized);
+  if (ipVersion === 4) {
+    return 'ipv4';
+  }
+  if (ipVersion === 6) {
+    return 'ipv6';
+  }
+  return 'hostname';
+}
+
+export function formatCdpHostForUrl(host: string): string {
+  const normalized = normalizeCdpHostInput(host);
+  return isIP(normalized) === 6 ? `[${normalized}]` : normalized;
+}
 
 export async function probeTcpEndpoint(host: string, port: number, timeoutMs = DEFAULT_TCP_PROBE_TIMEOUT_MS): Promise<boolean> {
   return new Promise((resolve) => {
@@ -204,8 +240,18 @@ export async function resolveCdpHost(options: CdpOptions = {}, deps: HostResolut
   const env = deps.env ?? process.env;
   const explicitHost = options.host ?? env.DISCORD_CDP_HOST;
   if (explicitHost !== undefined && explicitHost.trim() !== '') {
-    const host = explicitHost.trim();
-    return { host, source: 'explicit', attemptedHosts: [host] };
+    const inputHost = normalizeCdpHostInput(explicitHost);
+    const hostKind = classifyCdpHost(inputHost);
+    let host = hostKind === 'localhost' ? 'localhost' : inputHost;
+    if (hostKind === 'hostname') {
+      const lookupResult = await (deps.lookupHost ?? defaultLookupHost)(inputHost);
+      host = normalizeCdpHostInput(typeof lookupResult === 'string' ? lookupResult : lookupResult.address);
+    }
+    return {
+      host,
+      source: 'explicit',
+      attemptedHosts: host === inputHost ? [inputHost] : [inputHost, host],
+    };
   }
 
   const probeHost = deps.probeHost ?? probeTcpEndpoint;
@@ -244,8 +290,10 @@ function isDiscordPageUrl(rawUrl: string): boolean {
   }
 }
 
-export function selectDiscordTarget(targets: CdpTargetDescriptor[]): CdpTargetDescriptor | undefined {
-  return targets.find((target) => (
+export type ConnectableCdpTarget = CdpTargetDescriptor & { webSocketDebuggerUrl: string };
+
+export function selectDiscordTarget(targets: CdpTargetDescriptor[]): ConnectableCdpTarget | undefined {
+  return targets.find((target): target is ConnectableCdpTarget => (
     target.type === 'page'
     && typeof target.webSocketDebuggerUrl === 'string'
     && target.webSocketDebuggerUrl.length > 0
@@ -256,10 +304,10 @@ export function selectDiscordTarget(targets: CdpTargetDescriptor[]): CdpTargetDe
   ));
 }
 
-function normalizeWebSocketUrl(webSocketUrl: string, host: string, port: number): string {
+export function normalizeWebSocketUrl(webSocketUrl: string, host: string, port: number): string {
   try {
     const url = new URL(webSocketUrl);
-    url.hostname = host;
+    url.hostname = formatCdpHostForUrl(host);
     url.port = String(port);
     return url.toString();
   } catch {
@@ -370,12 +418,6 @@ export class DiscordCdpConnection {
   }
 
   async initialize(authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS): Promise<void> {
-    await this.#session.Network.enable();
-    if (this.authCaptured) {
-      return;
-    }
-
-    await this.triggerPassiveDiscordSignal();
     let timeout: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => {
@@ -385,9 +427,31 @@ export class DiscordCdpConnection {
         ));
       }, authTimeoutMs);
     });
+    const initializationPromise = (async () => {
+      await this.#session.Network.enable();
+      if (this.authCaptured) {
+        return;
+      }
+
+      const passiveSignalPromise = this.triggerPassiveDiscordSignal();
+      await Promise.race([
+        this.#authCapturedPromise,
+        passiveSignalPromise.then(() => this.#authCapturedPromise),
+      ]);
+    })();
 
     try {
-      await Promise.race([this.#authCapturedPromise, timeoutPromise]);
+      await Promise.race([initializationPromise, timeoutPromise]);
+    } catch (error) {
+      const failure = error instanceof AuthCaptureError
+        ? error
+        : new AuthCaptureError(
+          'AUTH_TIMEOUT',
+          `Không khởi tạo được capture Authorization trong ${authTimeoutMs}ms. Hãy giữ Discord Desktop mở và thử lại.`,
+          { cause: sanitizedErrorCause(error, this.#secretValues) },
+        );
+      await this.close().catch(() => undefined);
+      throw failure;
     } finally {
       if (timeout !== undefined) {
         clearTimeout(timeout);
@@ -606,9 +670,14 @@ export async function connectDiscordCdp(options: CdpOptions = {}, deps: ConnectD
     );
   }
 
+  const transportTarget: ConnectableCdpTarget = {
+    ...target,
+    webSocketDebuggerUrl: normalizeWebSocketUrl(target.webSocketDebuggerUrl, host, port),
+  };
+
   let session: CdpSession;
   try {
-    session = await transport.connect({ host, port, target });
+    session = await transport.connect({ host, port, target: transportTarget });
   } catch (error) {
     throw new CdpConnectionError('CDP_UNREACHABLE', cdpUnreachableMessage(host, port), {
       cause: sanitizedErrorCause(error),

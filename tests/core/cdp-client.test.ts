@@ -4,6 +4,7 @@ import { inspect } from 'node:util';
 import { AuthCaptureError, DiscordApiError } from '../../src/shared/errors.ts';
 import {
   connectDiscordCdp,
+  normalizeWebSocketUrl,
   parseDefaultRouteGateways,
   parseProcNetRouteGateways,
   parseResolvConfNameservers,
@@ -325,6 +326,29 @@ test('auth timeout ném AUTH_TIMEOUT và connect cleanup session', async () => {
   assert.equal(session.listeners.length, 0);
 });
 
+test('auth timeout bao trọn Runtime.evaluate passive signal bị treo vô hạn', async () => {
+  const session = new FakeCdpSession();
+  session.evaluateHandler = async () => new Promise<CdpEvaluateResult>(() => {});
+  const transport = new FakeTransport([discordTarget()], [session]);
+  const startedAt = Date.now();
+
+  const error = await connectDiscordCdp({
+    host: '127.0.0.1',
+    port: 41829,
+    authTimeoutMs: 20,
+  }, {
+    transport,
+    env: {},
+    isWsl: () => false,
+  }).catch((caught: unknown) => caught);
+
+  assert.equal(error instanceof AuthCaptureError, true);
+  assert.equal((error as AuthCaptureError).code, 'AUTH_TIMEOUT');
+  assert.equal(session.closed, true);
+  assert.equal(session.listeners.length, 0);
+  assert.equal(Date.now() - startedAt < 1_000, true);
+});
+
 test('close gỡ listener và xóa auth headers khỏi RAM', async () => {
   const session = new FakeCdpSession();
   const { connection } = await connectWithCapturedAuth(session);
@@ -411,6 +435,76 @@ test('exceptionDetails từ Runtime.evaluate cũng redact exact captured secrets
   assert.equal(serialized.includes(xSecret), false);
   assert.equal(serialized.includes('[REDACTED]'), true);
   await connection.close();
+});
+
+test('explicit hostname resolve sang IP nhất quán cho HTTP listTargets và WebSocket target', async () => {
+  const session = new FakeCdpSession();
+  installCaptureOnPassiveSignal(session);
+  const transport = new FakeTransport([discordTarget()], [session]);
+  const lookups: string[] = [];
+
+  const connection = await connectDiscordCdp({
+    host: 'windows-host',
+    port: 41829,
+    authTimeoutMs: 100,
+  }, {
+    transport,
+    env: {},
+    isWsl: () => false,
+    lookupHost: async (host) => {
+      lookups.push(host);
+      return { address: '192.168.50.10' };
+    },
+  });
+
+  assert.deepEqual(lookups, ['windows-host']);
+  assert.equal(transport.listCalls[0]?.host, '192.168.50.10');
+  assert.equal(transport.connectCalls[0]?.host, '192.168.50.10');
+  assert.equal(
+    transport.connectCalls[0]?.target.webSocketDebuggerUrl,
+    'ws://192.168.50.10:41829/devtools/page/target-1',
+  );
+  await connection.close();
+});
+
+test('IPv6 raw và bracket đều normalize thành WebSocket URL có bracket', async () => {
+  for (const host of ['::1', '[::1]']) {
+    const session = new FakeCdpSession();
+    installCaptureOnPassiveSignal(session);
+    const transport = new FakeTransport([discordTarget()], [session]);
+
+    const connection = await connectDiscordCdp({
+      host,
+      port: 41829,
+      authTimeoutMs: 100,
+    }, {
+      transport,
+      env: {},
+      isWsl: () => false,
+      lookupHost: async () => {
+        throw new Error('IPv6 literal must not use DNS lookup');
+      },
+    });
+
+    assert.equal(transport.listCalls[0]?.host, '::1');
+    assert.equal(transport.connectCalls[0]?.host, '::1');
+    assert.equal(
+      transport.connectCalls[0]?.target.webSocketDebuggerUrl,
+      'ws://[::1]:41829/devtools/page/target-1',
+    );
+    await connection.close();
+  }
+});
+
+test('normalizeWebSocketUrl giữ IPv6 bracket khi rewrite host và port', () => {
+  assert.equal(
+    normalizeWebSocketUrl('ws://127.0.0.1:1/devtools/page/target-1', '::1', 41829),
+    'ws://[::1]:41829/devtools/page/target-1',
+  );
+  assert.equal(
+    normalizeWebSocketUrl('ws://127.0.0.1:1/devtools/page/target-1', '[::1]', 41829),
+    'ws://[::1]:41829/devtools/page/target-1',
+  );
 });
 
 test('connectDiscordCdp báo CDP_TARGET_NOT_FOUND khi không có Discord page target', async () => {
