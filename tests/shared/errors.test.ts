@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { inspect } from 'node:util';
 import {
   AuthCaptureError,
   CdpConnectionError,
@@ -14,7 +15,7 @@ import {
 const discordToken = `${'a'.repeat(24)}.${'b'.repeat(6)}.${'c'.repeat(27)}`;
 const mfaToken = `mfa.${'m'.repeat(24)}`;
 
-test('error hierarchy preserves type, code, cause, and serialization shape', () => {
+test('error hierarchy preserves type, code, sanitized cause, and serialization shape', () => {
   const cause = new Error('root cause');
   const cdpError = new CdpConnectionError('CDP_UNREACHABLE', 'cdp failed', { cause });
 
@@ -23,7 +24,9 @@ test('error hierarchy preserves type, code, cause, and serialization shape', () 
   assert.ok(cdpError instanceof CdpConnectionError);
   assert.equal(cdpError.name, 'CdpConnectionError');
   assert.equal(cdpError.code, 'CDP_UNREACHABLE');
-  assert.equal(cdpError.cause, cause);
+  assert.notEqual(cdpError.cause, cause);
+  assert.ok(cdpError.cause instanceof Error);
+  assert.equal((cdpError.cause as Error).message, 'root cause');
   assert.deepEqual(cdpError.toJSON(), {
     name: 'CdpConnectionError',
     code: 'CDP_UNREACHABLE',
@@ -53,7 +56,8 @@ test('DiscordApiError retains status and retry metadata while serialization stay
   assert.ok(error instanceof DiscordApiError);
   assert.equal(error.name, 'DiscordApiError');
   assert.equal(error.code, 'API_RATE_LIMITED');
-  assert.equal(error.cause, cause);
+  assert.notEqual(error.cause, cause);
+  assert.equal((error.cause as Error).message, 'http failure');
   assert.equal(error.status, 429);
   assert.equal(error.retryAfterMs, 1250);
   assert.deepEqual(error.toJSON(), {
@@ -126,10 +130,104 @@ test('redacts Cookie and Set-Cookie header values completely', () => {
   );
 });
 
-test('redacts exact extra secrets and ignores empty secrets', () => {
+test('redacts multi-word header values through end of line', () => {
+  assert.equal(
+    redactSensitiveText('X-Test-Header: alpha beta gamma'),
+    `X-Test-Header: ${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('Cookie: a=1&b=2; session=secret'),
+    `Cookie: ${REDACTED_VALUE}`,
+  );
+});
+
+test('redacts multiline sensitive headers without redacting adjacent safe lines', () => {
+  assert.equal(
+    redactSensitiveText('Authorization: Bearer alpha beta\nX-Test-Header: one two three\nAccept: application/json\nCookie: a=1&b=2; session=secret\nContent-Type: application/json'),
+    `Authorization: ${REDACTED_VALUE}\nX-Test-Header: ${REDACTED_VALUE}\nAccept: application/json\nCookie: ${REDACTED_VALUE}\nContent-Type: application/json`,
+  );
+});
+
+test('redacts complete quoted values and preserves adjacent non-sensitive JSON fields', () => {
+  assert.equal(
+    redactSensitiveText('{"x-test-header":"alpha beta gamma"}'),
+    `{"x-test-header":"${REDACTED_VALUE}"}`,
+  );
+  assert.equal(
+    redactSensitiveText('{"x-test-header":"alpha beta gamma","safe":"keep-me"}'),
+    `{"x-test-header":"${REDACTED_VALUE}","safe":"keep-me"}`,
+  );
+  assert.equal(
+    redactSensitiveText('{"cookie":"a=1&b=2; session=secret","safe":"keep-me"}'),
+    `{"cookie":"${REDACTED_VALUE}","safe":"keep-me"}`,
+  );
+});
+
+test('redacts single-quoted and equals-separated quoted key values', () => {
+  assert.equal(
+    redactSensitiveText(`{'x-test-header': 'alpha beta gamma'}`),
+    `{'x-test-header': '${REDACTED_VALUE}'}`,
+  );
+  assert.equal(
+    redactSensitiveText(`{authorization = 'alpha beta gamma'}`),
+    `{authorization = '${REDACTED_VALUE}'}`,
+  );
+});
+
+test('redacts escaped nested JSON sensitive values without corrupting valid JSON', () => {
+  const secret = 'x-secret-value';
+  const nested = String.raw`{"error":"{\"authorization\":\"Bearer x-secret-value\",\"x-test-header\":\"x-secret-value\"}"}`;
+  assert.equal(
+    redactSensitiveText(nested),
+    String.raw`{"error":"{\"authorization\":\"[REDACTED]\",\"x-test-header\":\"[REDACTED]\"}"}`,
+  );
+
+  const generatedNested = JSON.stringify({
+    error: JSON.stringify({
+      authorization: `Bearer ${secret}`,
+      'x-test-header': secret,
+      safe: 'keep-me',
+    }),
+  });
+  const redacted = redactSensitiveText(generatedNested);
+  assert.equal(redacted.includes(secret), false);
+  const outer = JSON.parse(redacted) as { error: string };
+  assert.deepEqual(JSON.parse(outer.error), {
+    authorization: REDACTED_VALUE,
+    'x-test-header': REDACTED_VALUE,
+    safe: 'keep-me',
+  });
+});
+
+test('escaped JSON redaction handles escaped quotes and backslashes inside values', () => {
+  const secret = 'x-secret-value';
+  const nested = JSON.stringify({
+    error: JSON.stringify({
+      authorization: `quote \\" backslash \\ ${secret}`,
+      safe: 'keep-me',
+    }),
+  });
+  const redacted = redactSensitiveText(nested);
+  assert.equal(redacted.includes(secret), false);
+  const outer = JSON.parse(redacted) as { error: string };
+  assert.deepEqual(JSON.parse(outer.error), {
+    authorization: REDACTED_VALUE,
+    safe: 'keep-me',
+  });
+});
+
+test('redacts exact extra secrets first and ignores empty secrets', () => {
   assert.equal(
     redactSensitiveText('alpha beta gamma beta', ['beta', '']),
     `alpha ${REDACTED_VALUE} gamma ${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('framed punctuation secret-with-punctuation,! remains secret-with-punctuation,!', ['secret-with-punctuation,!']),
+    `framed punctuation ${REDACTED_VALUE} remains ${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('overlap secret-long secret', ['secret', 'secret-long']),
+    `overlap ${REDACTED_VALUE} ${REDACTED_VALUE}`,
   );
 });
 
@@ -159,7 +257,7 @@ test('redactHeaders redacts sensitive keys case-insensitively without mutating i
   assert.equal(headers['X-Super-Properties'], 'x-value');
 });
 
-test('constructed errors never retain sensitive values in message or JSON output', () => {
+test('constructed errors never retain sensitive values in message, stack, or JSON output', () => {
   const sensitiveInputs = [
     `Authorization: Bearer ${discordToken}`,
     `{"x-super-properties": "x-secret"}`,
@@ -169,17 +267,139 @@ test('constructed errors never retain sensitive values in message or JSON output
   for (const input of sensitiveInputs) {
     const error = new DiscordCrawlerError('TEST_ERROR', input);
     const serialized = JSON.stringify(error);
+    const inspected = inspect(error, { depth: null });
     assert.equal(error.message.includes(discordToken), false);
     assert.equal(error.message.includes('x-secret'), false);
     assert.equal(error.message.includes('cookie-secret'), false);
     assert.equal(serialized.includes(discordToken), false);
     assert.equal(serialized.includes('x-secret'), false);
     assert.equal(serialized.includes('cookie-secret'), false);
+    assert.equal(inspected.includes(discordToken), false);
+    assert.equal(inspected.includes('x-secret'), false);
+    assert.equal(inspected.includes('cookie-secret'), false);
   }
 
-  const cause = new Error(`Authorization: ${discordToken}`);
-  const error = new DiscordApiError('API_HTTP_ERROR', `authorization=${discordToken}`, { cause, status: 500 });
-  assert.equal(error.cause, cause);
+  const error = new DiscordApiError('API_HTTP_ERROR', `authorization=${discordToken}`, { cause: 'plain cause', status: 500 });
+  assert.equal(error.cause, 'plain cause');
   assert.equal(error.message, `authorization=${REDACTED_VALUE}`);
   assert.equal(JSON.stringify(error).includes(discordToken), false);
+});
+
+test('string causes are redacted and primitive causes pass through', () => {
+  const stringError = new DiscordCrawlerError('TEST_ERROR', 'safe', {
+    cause: `Authorization: Bearer ${discordToken}`,
+  });
+  assert.equal(stringError.cause, `Authorization: ${REDACTED_VALUE}`);
+
+  for (const primitive of [42, true, null, undefined, 42n]) {
+    const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause: primitive });
+    assert.equal(error.cause, primitive);
+  }
+});
+
+test('error causes are sanitized copies with recursive nested error redaction', () => {
+  const nestedSecret = 'nested-header-secret';
+  const inner = Object.assign(new Error(`{"x-test-header":"${nestedSecret}","safe":"keep-me"}`), {
+    headers: {
+      authorization: `Bearer ${discordToken}`,
+      'x-test-header': nestedSecret,
+      cookie: 'session=cookie-secret',
+      accept: 'application/json',
+    },
+  });
+  const middle = new TypeError('middle cause', { cause: inner });
+  const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause: middle });
+
+  assert.notEqual(error.cause, middle);
+  assert.ok(error.cause instanceof Error);
+  assert.equal((error.cause as Error).name, 'TypeError');
+  const sanitizedMiddle = error.cause as Error & { cause?: Error & { headers?: Record<string, string> } };
+  const sanitizedInner = sanitizedMiddle.cause;
+  assert.ok(sanitizedInner instanceof Error);
+  assert.notEqual(sanitizedInner, inner);
+  assert.equal(sanitizedInner.message.includes(nestedSecret), false);
+  assert.equal(sanitizedInner.message.includes('keep-me'), true);
+  assert.deepEqual(sanitizedInner.headers, {
+    authorization: REDACTED_VALUE,
+    'x-test-header': REDACTED_VALUE,
+    cookie: REDACTED_VALUE,
+    accept: 'application/json',
+  });
+
+  const inspected = inspect(error, { depth: null });
+  assert.equal(inspected.includes(nestedSecret), false);
+  assert.equal(inspected.includes(discordToken), false);
+  assert.equal(inspected.includes('cookie-secret'), false);
+  assert.equal(inspected.includes('keep-me'), true);
+});
+
+test('object and array causes recursively redact sensitive keys and text values', () => {
+  const secret = 'object-secret';
+  const cause = {
+    safe: 'keep-me',
+    headers: {
+      Authorization: `Bearer ${secret}`,
+      'X-Test-Header': secret,
+      Cookie: `session=${secret}`,
+      accept: 'application/json',
+    },
+    events: [
+      `{"x-test-header":"${secret}","safe":"keep-me"}`,
+      { nested: { 'set-cookie': secret, safe: 'keep-me-too' } },
+    ],
+  };
+  const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause });
+  const inspected = inspect(error, { depth: null });
+
+  assert.notEqual(error.cause, cause);
+  assert.equal(inspected.includes(secret), false);
+  assert.equal(inspected.includes('keep-me'), true);
+  assert.equal(inspected.includes('keep-me-too'), true);
+  assert.equal(inspected.includes('application/json'), true);
+});
+
+test('circular object causes do not overflow or leak secrets during inspection', () => {
+  const secret = 'circular-secret';
+  const circular: { safe: string; authorization: string; self?: unknown } = {
+    safe: 'keep-me',
+    authorization: secret,
+  };
+  circular.self = circular;
+
+  const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause: circular });
+  const inspected = inspect(error, { depth: null });
+  assert.equal(inspected.includes(secret), false);
+  assert.equal(inspected.includes('keep-me'), true);
+  assert.equal(inspected.includes('[Circular]'), true);
+});
+
+test('error cause stacks are redacted before inspection', () => {
+  const cause = new Error(`Authorization: Bearer ${discordToken}`);
+  const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause });
+  const inspected = inspect(error, { depth: null });
+  assert.equal(inspected.includes(discordToken), false);
+  assert.equal((error.cause as Error).stack?.includes(discordToken), false);
+});
+
+test('function causes copy enumerable properties without exposing sensitive values', () => {
+  const secret = 'function-secret';
+  const callable = Object.assign(() => undefined, {
+    headers: { authorization: secret },
+    safe: 'keep-me',
+  });
+  const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause: callable });
+  const inspected = inspect(error, { depth: null });
+
+  assert.notEqual(error.cause, callable);
+  assert.equal(inspected.includes(secret), false);
+  assert.equal(inspected.includes('keep-me'), true);
+});
+
+test('object keys copied into causes cannot expose raw Discord tokens', () => {
+  const cause = { [discordToken]: 'safe-value' };
+  const error = new DiscordCrawlerError('TEST_ERROR', 'safe', { cause });
+  const inspected = inspect(error, { depth: null });
+
+  assert.equal(inspected.includes(discordToken), false);
+  assert.equal(inspected.includes('safe-value'), true);
 });
