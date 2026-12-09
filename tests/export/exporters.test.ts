@@ -187,7 +187,7 @@ test('Markdown exporter renders metadata, replies, embeds, forwards, media, and 
   assert.match(mainMarkdown, /- Media downloaded: 3/);
   assert.match(mainMarkdown, /- Media failed: 1/);
   assert.ok(mainMarkdown.includes('### **Alice** (@alice) · 2024-01-01 00:00 · [#100000000000000001]'));
-  assert.ok(mainMarkdown.includes('> ↩ Replying to **Alice** ([#100000000000000001]): "hello @Bob in #general"'));
+  assert.ok(mainMarkdown.includes('> ↩ Replying to **Alice** ([#100000000000000001]): "hello @Bob in \\#general"'));
   assert.ok(mainMarkdown.includes('> ↩ Replying to ([#100000000000000999]): [tin nhắn gốc đã bị xóa / không khả dụng]'));
   assert.ok(mainMarkdown.includes('**Embed**: [Article](https://example.com/article)'));
   assert.ok(mainMarkdown.includes('**Forwarded message** · 2024-01-01 00:00'));
@@ -206,4 +206,63 @@ test('markdown slug generation is deterministic and filesystem-safe', () => {
   assert.equal(slugify('Release Thread!'), 'release-thread');
   assert.equal(slugify('    '), 'thread');
   assert.equal(threadMarkdownFilename('123', 'A/B Thread'), '123_a-b-thread.md');
+});
+
+test('Markdown exporter escapes user-controlled labels without breaking local media links', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const bundle = bundleFixture();
+  const first = bundle.messages[0];
+  const second = bundle.messages[1];
+  const thread = bundle.threads[0];
+  assert.ok(first !== undefined);
+  assert.ok(second !== undefined);
+  assert.ok(thread !== undefined);
+  first.author = { ...first.author, displayName: 'Alice **admin**', username: 'alice**' };
+  first.media[0] = {
+    ...first.media[0]!,
+    filename: 'x](https://evil.example).png',
+  };
+  first.media[1] = {
+    ...first.media[1]!,
+    localPath: 'media/file (final).txt',
+  };
+  first.media[2] = {
+    ...first.media[2]!,
+    originalUrl: 'https://cdn.example/missing (final).png',
+  };
+  first.embeds[0] = {
+    ...first.embeds[0]!,
+    title: 'Article [x](https://evil.example)',
+    authorName: 'Writer **bold**\nadmin',
+    fields: [{ name: 'Score **x**', value: '10' }],
+  };
+  second.replyTo = {
+    ...second.replyTo!,
+    authorName: 'Alice **admin**',
+    excerpt: 'hello [you]\n#admin',
+  };
+  thread.name = 'release [thread] **beta**';
+  if (bundle.guild !== undefined) {
+    bundle.guild.name = 'Guild **admin**';
+  }
+  bundle.channel.topic = 'topic [x]\n#not-heading';
+
+  await writeMarkdownExport(bundle, outputDir);
+  const mainMarkdown = await readFile(path.join(outputDir, 'messages.md'), 'utf8');
+  const threadFilename = threadMarkdownFilename(thread.id, thread.name);
+  const threadMarkdown = await readFile(path.join(outputDir, 'threads', threadFilename), 'utf8');
+
+  assert.ok(mainMarkdown.includes(String.raw`- Guild: **Guild \*\*admin\*\***`));
+  assert.ok(mainMarkdown.includes(String.raw`- Topic: topic \[x\] \#not-heading`));
+  assert.ok(mainMarkdown.includes(String.raw`### **Alice \*\*admin\*\*** (@alice\*\*)`));
+  assert.ok(mainMarkdown.includes(String.raw`![x\]\(https://evil.example\).png](media/100000000000000001_0_photo.png)`));
+  assert.ok(mainMarkdown.includes('[notes.txt](media/file%20%28final%29.txt)'));
+  assert.ok(mainMarkdown.includes('[missing.png](https://cdn.example/missing%20%28final%29.png)'));
+  assert.ok(mainMarkdown.includes(String.raw`**Embed**: [Article \[x\]\(https://evil.example\)](https://example.com/article)`));
+  assert.ok(mainMarkdown.includes(String.raw`- Author: Writer \*\*bold\*\* admin`));
+  assert.ok(mainMarkdown.includes(String.raw`- **Score \*\*x\*\***: 10`));
+  assert.ok(mainMarkdown.includes(String.raw`> ↩ Replying to **Alice \*\*admin\*\*** ([#100000000000000001]): "hello \[you\] \#admin"`));
+  assert.ok(mainMarkdown.includes(String.raw`Thread: [release \[thread\] \*\*beta\*\* (1 messages)](threads/${threadFilename})`));
+  assert.ok(threadMarkdown.includes(String.raw`- Thread: **release \[thread\] \*\*beta\*\***`));
 });

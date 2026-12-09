@@ -56,6 +56,7 @@ test('target resolver accepts guild/channel IDs and case-insensitive names with 
   });
   assert.equal(byName.guild?.id, '100000000000000001');
   assert.equal(byName.channel.id, '100000000000000010');
+  assert.equal(byName.channel.guildId, '100000000000000001');
 
   const byId = await resolveCrawlTarget(client, {
     guild: '100000000000000001',

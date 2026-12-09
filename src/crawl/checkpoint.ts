@@ -21,6 +21,8 @@ export interface CrawlCheckpoint {
   guildId?: string;
   messages: NormalizedMessage[];
   threads: CheckpointThreadState[];
+  resolvedUsers?: Record<string, string>;
+  resolvedChannels?: Record<string, string>;
   oldestMessageId?: string;
   newestMessageId?: string;
   completedThreads: string[];
@@ -133,6 +135,11 @@ function isCheckpointThread(value: unknown): value is CheckpointThreadState {
     && (value.parentMessageId === undefined || typeof value.parentMessageId === 'string');
 }
 
+function isStringMap(value: unknown): value is Record<string, string> {
+  return isRecord(value)
+    && Object.entries(value).every(([key, entry]) => key !== '' && typeof entry === 'string');
+}
+
 function isCrawlCheckpoint(value: unknown): value is CrawlCheckpoint {
   if (!isRecord(value)) {
     return false;
@@ -144,6 +151,8 @@ function isCrawlCheckpoint(value: unknown): value is CrawlCheckpoint {
     && value.messages.every(isNormalizedMessage)
     && Array.isArray(value.threads)
     && value.threads.every(isCheckpointThread)
+    && (value.resolvedUsers === undefined || isStringMap(value.resolvedUsers))
+    && (value.resolvedChannels === undefined || isStringMap(value.resolvedChannels))
     && (value.oldestMessageId === undefined || typeof value.oldestMessageId === 'string')
     && (value.newestMessageId === undefined || typeof value.newestMessageId === 'string')
     && Array.isArray(value.completedThreads)
@@ -192,6 +201,7 @@ export async function loadCrawlCheckpoint(
 
   try {
     const parsed: unknown = JSON.parse(serialized);
+    assertNoSensitiveKeys(parsed);
     if (!isCrawlCheckpoint(parsed) || parsed.channelId !== channelId) {
       return undefined;
     }

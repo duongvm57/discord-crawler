@@ -168,16 +168,15 @@ async function listChannelsWithOptionalThreads(
     addThread(thread);
   }
   for (const channel of channels) {
-    for (const thread of await client.listArchivedThreads(channel.id, 'public')) {
-      addThread(thread);
-    }
-    try {
-      for (const thread of await client.listArchivedThreads(channel.id, 'private')) {
-        addThread(thread);
-      }
-    } catch (error) {
-      if (!isForbidden(error)) {
-        throw error;
+    for (const kind of ['public', 'private'] as const) {
+      try {
+        for (const thread of await client.listArchivedThreads(channel.id, kind)) {
+          addThread(thread);
+        }
+      } catch (error) {
+        if (!isForbidden(error)) {
+          throw error;
+        }
       }
     }
   }

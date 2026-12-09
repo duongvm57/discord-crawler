@@ -8,6 +8,7 @@ import type { MediaAsset, MediaMode, NormalizedMessage } from '../shared/types.t
 const IMAGE_EXTENSIONS = new Set(['.png', '.jpg', '.jpeg', '.gif', '.webp', '.avif', '.bmp', '.svg']);
 const DEFAULT_RETRY_COUNT = 2;
 const DEFAULT_BASE_RETRY_DELAY_MS = 100;
+const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const MAX_BASENAME_LENGTH = 80;
 
 export interface FetchResponseLike {
@@ -19,13 +20,18 @@ export interface FetchResponseLike {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
-export type MediaFetch = (url: string) => Promise<FetchResponseLike>;
+export type MediaFetch = (url: string, init?: { signal: AbortSignal }) => Promise<FetchResponseLike>;
 
 export interface MediaDownloaderDependencies {
   fetch?: MediaFetch;
   sleep?: (milliseconds: number) => Promise<void>;
   maxRetries?: number;
   baseRetryDelayMs?: number;
+  requestTimeoutMs?: number;
+}
+
+interface ResolvedMediaDownloaderDependencies extends Required<MediaDownloaderDependencies> {
+  requestTimeoutMs: number;
 }
 
 interface AssetReference {
@@ -41,6 +47,57 @@ class HttpResponseError extends Error {
     super(`HTTP ${status}`);
     this.name = 'HttpResponseError';
     this.retriable = retriable;
+  }
+}
+
+class MediaRequestTimeoutError extends Error {
+  constructor(timeoutMs: number) {
+    super(`Media request timed out after ${timeoutMs}ms`);
+    this.name = 'MediaRequestTimeoutError';
+  }
+}
+
+interface AttemptResult {
+  response: FetchResponseLike;
+  contents?: Buffer;
+}
+
+async function performAttempt(
+  fetchImplementation: MediaFetch,
+  url: string,
+  signal: AbortSignal,
+): Promise<AttemptResult> {
+  const response = await fetchImplementation(url, { signal });
+  const ok = response.ok ?? (response.status >= 200 && response.status < 300);
+  if (!ok) {
+    return { response };
+  }
+  return { response, contents: Buffer.from(await response.arrayBuffer()) };
+}
+
+async function performAttemptWithTimeout(
+  fetchImplementation: MediaFetch,
+  url: string,
+  timeoutMs: number,
+): Promise<AttemptResult> {
+  const controller = new AbortController();
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new MediaRequestTimeoutError(timeoutMs));
+      controller.abort();
+    }, timeoutMs);
+  });
+
+  try {
+    return await Promise.race([
+      performAttempt(fetchImplementation, url, controller.signal),
+      timeout,
+    ]);
+  } finally {
+    if (timeoutId !== undefined) {
+      clearTimeout(timeoutId);
+    }
   }
 }
 
@@ -159,7 +216,7 @@ async function existingFileSize(destination: string): Promise<number | undefined
 async function downloadOneAsset(
   reference: AssetReference,
   outputDir: string,
-  dependencies: Required<MediaDownloaderDependencies>,
+  dependencies: ResolvedMediaDownloaderDependencies,
 ): Promise<void> {
   const { asset, messageId, index } = reference;
   const originalFilename = asset.filename.trim() === ''
@@ -184,7 +241,12 @@ async function downloadOneAsset(
   let lastError: unknown;
   for (let attempt = 0; attempt <= dependencies.maxRetries; attempt += 1) {
     try {
-      const response = await dependencies.fetch(asset.originalUrl);
+      const result = await performAttemptWithTimeout(
+        dependencies.fetch,
+        asset.originalUrl,
+        dependencies.requestTimeoutMs,
+      );
+      const response = result.response;
       const retriable = response.status === 429 || response.status >= 500;
       if (retriable && attempt < dependencies.maxRetries) {
         await dependencies.sleep(retryDelayMs(response, attempt, dependencies.baseRetryDelayMs));
@@ -195,8 +257,11 @@ async function downloadOneAsset(
       if (!ok) {
         throw new HttpResponseError(response.status, retriable);
       }
+      if (result.contents === undefined) {
+        throw new Error('Response body was empty');
+      }
 
-      const contents = Buffer.from(await response.arrayBuffer());
+      const contents = result.contents;
       await writeFileAtomic(destination, contents);
       asset.status = 'downloaded';
       asset.localPath = relativePath;
@@ -231,6 +296,7 @@ export async function downloadMediaForMessages(
     outputDir: string;
     mode: MediaMode;
     concurrency?: number;
+    requestTimeoutMs?: number;
   },
   dependencies: MediaDownloaderDependencies = {},
 ): Promise<void> {
@@ -239,11 +305,16 @@ export async function downloadMediaForMessages(
     ? requestedConcurrency
     : 4;
   const limit = pLimit(concurrency);
-  const resolvedDependencies: Required<MediaDownloaderDependencies> = {
-    fetch: dependencies.fetch ?? ((url: string) => fetch(url)),
+  const requestedTimeout = Math.trunc(options.requestTimeoutMs ?? dependencies.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS);
+  const requestTimeoutMs = Number.isSafeInteger(requestedTimeout) && requestedTimeout > 0
+    ? requestedTimeout
+    : DEFAULT_REQUEST_TIMEOUT_MS;
+  const resolvedDependencies: ResolvedMediaDownloaderDependencies = {
+    fetch: dependencies.fetch ?? ((url: string, init?: { signal: AbortSignal }) => fetch(url, { signal: init?.signal })),
     sleep: dependencies.sleep ?? defaultSleep,
     maxRetries: Math.max(0, Math.trunc(dependencies.maxRetries ?? DEFAULT_RETRY_COUNT)),
     baseRetryDelayMs: Math.max(0, dependencies.baseRetryDelayMs ?? DEFAULT_BASE_RETRY_DELAY_MS),
+    requestTimeoutMs,
   };
 
   const tasks: Array<Promise<void>> = [];

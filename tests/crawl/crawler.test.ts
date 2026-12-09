@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer, type Server } from 'node:http';
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { DiscordApiError } from '../../src/shared/errors.ts';
@@ -15,7 +15,7 @@ import type {
   FetchMessagesParams,
 } from '../../src/shared/types.ts';
 import { crawlChannel, fetchMessageWindow } from '../../src/crawl/crawler.ts';
-import { resolveTimeBoundary, snowflakeFromUnixMilliseconds, DISCORD_EPOCH_MS } from '../../src/crawl/snowflake.ts';
+import { compareSnowflakes, resolveTimeBoundary, snowflakeFromUnixMilliseconds, DISCORD_EPOCH_MS } from '../../src/crawl/snowflake.ts';
 
 const guild: DiscordGuild = { id: '100000000000000001', name: 'Guild' };
 const channel: DiscordChannel = { id: '100000000000000010', name: 'general', type: 0, topic: 'Topic' };
@@ -165,13 +165,14 @@ test('pagination terminates when the API keeps returning the same batch', async 
     return duplicateBatch;
   };
 
-  const collected = await fetchMessageWindow(fixture.client, channel.id, {}, async () => {
+  const result = await fetchMessageWindow(fixture.client, channel.id, {}, async () => {
     batches += 1;
   });
 
   assert.equal(calls, 2);
   assert.equal(batches, 1);
-  assert.equal(collected.length, 100);
+  assert.equal(result.messages.length, 100);
+  assert.equal(result.exhausted, false);
 });
 
 test('crawler applies after/before windows with correct Discord pagination direction', async (t) => {
@@ -218,7 +219,7 @@ test('crawler converts ISO time filters to snowflakes and paginates forward afte
     limit: 3,
   }));
 
-  const expectedBoundary = ((BigInt(Date.parse('2024-01-01T00:03:00.000Z')) - DISCORD_EPOCH_MS) << 22n).toString();
+  const expectedBoundary = (((BigInt(Date.parse('2024-01-01T00:03:00.000Z')) - DISCORD_EPOCH_MS) << 22n) | ((1n << 22n) - 1n)).toString();
   assert.equal(fetchCalls[0]?.params?.after, expectedBoundary);
   assert.notEqual(fetchCalls[0]?.params?.after, '2024-01-01T00:03:00.000Z');
   assert.equal(bundle.messages.length <= 3, true);
@@ -400,4 +401,274 @@ test('checkpoint resume continues older history without duplicating messages or 
 
   assert.deepEqual(resumed.messages.map((message) => message.id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(snowflake));
   assert.equal(new Set(resumed.messages.map((message) => message.id)).size, 10);
+});
+
+test('resume preserves resolved user and channel mentions when no new messages arrive', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const mentionMessage = {
+    ...rawMessage(1),
+    author: { id: '99', username: 'bob', global_name: 'Bob' },
+    content: `hello <@42> in <#${channel.id}>`,
+    mentions: [{ id: '42', username: 'alice.a', global_name: 'Alice A' }],
+  };
+  const first = mockClient({ messagesByChannel: { [channel.id]: [mentionMessage] } });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir));
+  assert.equal(firstBundle.messages[0]?.content, `hello @Alice A in #${channel.name}`);
+
+  const checkpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    messages: Array<{ content: string }>;
+    resolvedUsers?: Record<string, string>;
+    resolvedChannels?: Record<string, string>;
+  };
+  assert.equal(checkpoint.resolvedUsers?.['42'], 'Alice A');
+  assert.equal(checkpoint.resolvedChannels?.[channel.id], channel.name);
+  checkpoint.messages[0]!.content = `hello <@42> in <#${channel.id}>`;
+  await writeFile(path.join(outputDir, '.checkpoint.json'), JSON.stringify(checkpoint), 'utf8');
+
+  const second = mockClient({ messagesByChannel: { [channel.id]: [mentionMessage] } });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, { resume: true }));
+  assert.equal(resumed.messages.length, 1);
+  assert.equal(resumed.messages[0]?.content, `hello @Alice A in #${channel.name}`);
+});
+
+test('thread interrupted by limit stays incomplete and resume backfills older history', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const thread: DiscordThread = {
+    id: '100000000000000101',
+    name: 'limited-thread',
+    type: 11,
+    parentId: channel.id,
+  };
+  const parent = rawMessage(1, {
+    thread: {
+      id: thread.id,
+      name: thread.name,
+      type: thread.type,
+      parent_id: channel.id,
+    },
+  });
+  const older = { ...rawMessage(2), id: snowflake(51), channel_id: thread.id, content: 'older' };
+  const newer = { ...rawMessage(3), id: snowflake(52), channel_id: thread.id, content: 'newer' };
+  const first = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: [older, newer],
+    },
+    activeThreads: [thread],
+  });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    limit: 1,
+  }));
+  assert.deepEqual(firstBundle.threads[0]?.messages.map((message) => message.content), ['newer']);
+  const firstCheckpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    threads?: Array<{ completed?: boolean }>;
+    completedThreads?: string[];
+  };
+  assert.equal(firstCheckpoint.threads?.[0]?.completed, false);
+  assert.deepEqual(firstCheckpoint.completedThreads, []);
+
+  const second = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: [older, newer],
+    },
+    activeThreads: [thread],
+  });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    resume: true,
+  }));
+
+  assert.deepEqual(resumed.threads[0]?.messages.map((message) => message.content), ['older', 'newer']);
+  const secondCheckpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    threads?: Array<{ completed?: boolean }>;
+  };
+  assert.equal(secondCheckpoint.threads?.[0]?.completed, true);
+});
+
+test('resume with after window and increased limit continues forward without counting checkpointed messages', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const messages = Array.from({ length: 5 }, (_, index) => ({
+    ...rawMessage(index + 1),
+    content: `m${index + 1}`,
+  }));
+  const first = mockClient({ messagesByChannel: { [channel.id]: messages } });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, {
+    after: snowflake(1),
+    limit: 2,
+  }));
+  assert.deepEqual(firstBundle.messages.map((message) => message.content), ['m2', 'm3']);
+
+  const second = mockClient({ messagesByChannel: { [channel.id]: messages } });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    after: snowflake(1),
+    limit: 4,
+    resume: true,
+  }));
+
+  assert.deepEqual(resumed.messages.map((message) => message.content), ['m2', 'm3', 'm4', 'm5']);
+  assert.equal(second.fetchCalls[0]?.params?.after, snowflake(3));
+});
+
+test('resume with before window and increased limit continues backward without counting checkpointed messages', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const messages = Array.from({ length: 5 }, (_, index) => ({
+    ...rawMessage(index + 1),
+    content: `m${index + 1}`,
+  }));
+  const first = mockClient({ messagesByChannel: { [channel.id]: messages } });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, {
+    before: snowflake(6),
+    limit: 2,
+  }));
+  assert.deepEqual(firstBundle.messages.map((message) => message.content), ['m4', 'm5']);
+
+  const second = mockClient({ messagesByChannel: { [channel.id]: messages } });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    before: snowflake(6),
+    limit: 4,
+    resume: true,
+  }));
+
+  assert.deepEqual(resumed.messages.map((message) => message.content), ['m2', 'm3', 'm4', 'm5']);
+  assert.equal(second.fetchCalls[0]?.params?.before, snowflake(4));
+});
+
+test('crawl of a DM with includeThreads skips guild thread listing endpoints entirely', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const dmChannel: DiscordChannel = { id: '100000000000000020', name: 'dm-with-alice', type: 1 };
+  const dmMessage = { ...rawMessage(1), channel_id: dmChannel.id, content: 'dm message' };
+  const fixture = mockClient({ messagesByChannel: { [dmChannel.id]: [dmMessage] } });
+  let activeThreadCalls = 0;
+  let archivedThreadCalls = 0;
+  fixture.client.listDmChannels = async () => [dmChannel];
+  fixture.client.listActiveGuildThreads = async (): Promise<DiscordThread[]> => {
+    activeThreadCalls += 1;
+    return [];
+  };
+  fixture.client.listArchivedThreads = async (): Promise<DiscordThread[]> => {
+    archivedThreadCalls += 1;
+    throw new DiscordApiError('API_FORBIDDEN', 'archived threads forbidden', { status: 403 });
+  };
+  const options = crawlOptions(outputDir, {
+    channel: dmChannel.name,
+    includeThreads: true,
+  });
+  delete options.guild;
+
+  const bundle = await crawlChannel(fixture.client, options);
+
+  assert.equal(bundle.messageCount, 1);
+  assert.equal(bundle.messages[0]?.content, 'dm message');
+  assert.equal(activeThreadCalls, 0);
+  assert.equal(archivedThreadCalls, 0);
+});
+
+test('crawl tolerates forbidden public and private archived thread listing on guild channels', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const fixture = mockClient({ messagesByChannel: { [channel.id]: [rawMessage(1)] } });
+  const archivedKinds: Array<'public' | 'private'> = [];
+  fixture.client.listArchivedThreads = async (
+    _channelId: string,
+    kind: 'public' | 'private' = 'public',
+  ): Promise<DiscordThread[]> => {
+    archivedKinds.push(kind);
+    throw new DiscordApiError('API_FORBIDDEN', 'archived threads forbidden', { status: 403 });
+  };
+
+  const bundle = await crawlChannel(fixture.client, crawlOptions(outputDir, { includeThreads: true }));
+
+  assert.equal(bundle.messageCount, 1);
+  assert.deepEqual(archivedKinds, ['public', 'private']);
+});
+
+test('time boundaries reject pre-epoch dates and short numeric strings', () => {
+  assert.throws(() => resolveTimeBoundary('123'), /17 to 22 digits/);
+  assert.throws(() => resolveTimeBoundary('1969-12-31T23:59:59.999Z'), /Discord epoch/);
+  assert.throws(() => resolveTimeBoundary('2014-12-31T23:59:59.999Z'), /Discord epoch/);
+  assert.throws(() => snowflakeFromUnixMilliseconds(Date.parse('1969-12-31T23:59:59.999Z')), /Discord epoch/);
+
+  const iso = '2024-01-01T00:00:00.000Z';
+  const low = (BigInt(Date.parse(iso)) - DISCORD_EPOCH_MS) << 22n;
+  assert.equal(resolveTimeBoundary(iso, 'before'), low.toString());
+  assert.equal(resolveTimeBoundary(iso, 'after'), (low | ((1n << 22n) - 1n)).toString());
+  assert.equal(compareSnowflakes('4194303', '100000000000000000') < 0, true);
+});
+
+test('ISO after and before exclude messages in the same boundary millisecond', async (t) => {
+  const exactMs = Date.parse('2024-01-01T00:00:00.000Z');
+  const messageAt = (milliseconds: number, content: string): DiscordRawMessage => ({
+    ...rawMessage(1),
+    id: (BigInt(snowflakeFromUnixMilliseconds(milliseconds)) + 1n).toString(),
+    timestamp: new Date(milliseconds).toISOString(),
+    content,
+  });
+  const iso = '2024-01-01T00:00:00.000Z';
+
+  const afterDir = await tempDirectory();
+  t.after(async () => rm(afterDir, { recursive: true, force: true }));
+  const afterFixture = mockClient({
+    messagesByChannel: {
+      [channel.id]: [
+        messageAt(exactMs, 'exact millisecond'),
+        messageAt(exactMs + 1, 'next millisecond'),
+      ],
+    },
+  });
+  const afterBundle = await crawlChannel(afterFixture.client, crawlOptions(afterDir, { after: iso }));
+  assert.deepEqual(afterBundle.messages.map((message) => message.content), ['next millisecond']);
+
+  const beforeDir = await tempDirectory();
+  t.after(async () => rm(beforeDir, { recursive: true, force: true }));
+  const beforeFixture = mockClient({
+    messagesByChannel: {
+      [channel.id]: [
+        messageAt(exactMs - 1, 'previous millisecond'),
+        messageAt(exactMs, 'exact millisecond'),
+        messageAt(exactMs + 1, 'next millisecond'),
+      ],
+    },
+  });
+  const beforeBundle = await crawlChannel(beforeFixture.client, crawlOptions(beforeDir, { before: iso }));
+  assert.deepEqual(beforeBundle.messages.map((message) => message.content), ['previous millisecond']);
+});
+
+test('resume with mixed after-before window and increased limit continues backward inside the same window', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const messages = Array.from({ length: 6 }, (_, index) => ({
+    ...rawMessage(index + 1),
+    content: `m${index + 1}`,
+  }));
+  const first = mockClient({ messagesByChannel: { [channel.id]: messages } });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, {
+    after: snowflake(1),
+    before: snowflake(6),
+    limit: 2,
+  }));
+  assert.deepEqual(firstBundle.messages.map((message) => message.content), ['m4', 'm5']);
+
+  const second = mockClient({ messagesByChannel: { [channel.id]: messages } });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    after: snowflake(1),
+    before: snowflake(6),
+    limit: 4,
+    resume: true,
+  }));
+
+  assert.deepEqual(resumed.messages.map((message) => message.content), ['m2', 'm3', 'm4', 'm5']);
+  assert.equal(second.fetchCalls[0]?.params?.before, snowflake(4));
+  assert.equal(second.fetchCalls[0]?.params?.after, undefined);
 });

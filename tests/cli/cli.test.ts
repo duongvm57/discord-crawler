@@ -182,6 +182,35 @@ test('CLI channels resolves guild names and includes threads when requested', as
   assert.equal(fixture.closed(), true);
 });
 
+test('CLI channels tolerates forbidden archived thread listing', async () => {
+  const io = capture();
+  const fixture = mockClient({
+    listArchivedThreads: async (): Promise<DiscordThread[]> => {
+      throw { code: 'API_FORBIDDEN', status: 403 };
+    },
+  });
+
+  await runCli([
+    'node',
+    'discord-crawler',
+    'channels',
+    '--guild',
+    'product team',
+    '--threads',
+    '--json',
+  ], {
+    stdout: io.writeStdout,
+    stderr: io.writeStderr,
+    createClient: async () => fixture.client,
+  });
+
+  const rows = JSON.parse(io.stdout()) as Array<{ kind: string; name: string }>;
+  assert.equal(process.exitCode, 0);
+  assert.ok(rows.some((row) => row.kind === 'channel' && row.name === 'general'));
+  assert.ok(rows.some((row) => row.kind === 'thread' && row.name === 'active-thread'));
+  assert.equal(io.stderr(), '');
+});
+
 test('CLI crawl builds crawl options, writes requested exports, and closes client', async (t) => {
   const outputDir = await mkdtemp(path.join(tmpdir(), 'discord-crawler-cli-'));
   t.after(async () => rm(outputDir, { recursive: true, force: true }));

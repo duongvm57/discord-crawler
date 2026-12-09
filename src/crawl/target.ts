@@ -101,7 +101,10 @@ export async function resolveCrawlTarget(
 ): Promise<ResolvedCrawlTarget> {
   if (input.guild !== undefined && input.guild.trim() !== '') {
     const guild = await resolveGuildTarget(client, input.guild);
-    const guildChannels = await client.listGuildChannels(guild.id);
+    const guildChannels = (await client.listGuildChannels(guild.id)).map((channel) => ({
+      ...channel,
+      guildId: channel.guildId ?? guild.id,
+    }));
     const channel = resolveNamedEntity(guildChannels, input.channel, 'channel');
     return { guild, channel, guildChannels };
   }

@@ -47,27 +47,37 @@ function quoteBlock(text: string): string[] {
   return text.split('\n').map((line) => line.trimEnd() === '' ? '>' : `> ${line.trimEnd()}`);
 }
 
+function markdownInline(value: string): string {
+  return value
+    .replace(/\r\n?|\n/g, ' ')
+    .replace(/[\\[\]()*_`<>#]/g, '\\$&');
+}
+
+function markdownDestination(value: string): string {
+  return encodeURI(value)
+    .replace(/\\/g, '%5C')
+    .replace(/#/g, '%23')
+    .replace(/\(/g, '%28')
+    .replace(/\)/g, '%29')
+    .replace(/</g, '%3C')
+    .replace(/>/g, '%3E');
+}
+
 function renderEmbed(embed: NormalizedEmbed): string[] {
   const lines: string[] = [];
-  const title = embed.title ?? embed.url ?? 'Untitled embed';
-  lines.push(`**Embed**: ${embed.url !== undefined ? `[${title}](${embed.url})` : title}`);
+  const title = markdownInline(embed.title ?? embed.url ?? 'Untitled embed');
+  const url = embed.url === undefined ? undefined : markdownDestination(embed.url);
+  lines.push(`**Embed**: ${url !== undefined ? `[${title}](${url})` : title}`);
   if (embed.authorName !== undefined) {
-    lines.push(`- Author: ${embed.authorName}`);
+    lines.push(`- Author: ${markdownInline(embed.authorName)}`);
   }
   if (embed.description !== undefined && embed.description.trim() !== '') {
     lines.push(...quoteBlock(embed.description));
   }
   for (const field of embed.fields ?? []) {
-    lines.push(`- **${field.name}**: ${field.value}`);
+    lines.push(`- **${markdownInline(field.name)}**: ${field.value}`);
   }
   return lines;
-}
-
-function markdownDestination(value: string): string {
-  return encodeURI(value)
-    .replace(/#/g, '%23')
-    .replace(/\(/g, '%28')
-    .replace(/\)/g, '%29');
 }
 
 function mediaLink(asset: MediaAsset, mediaPrefix: string): string | undefined {
@@ -80,15 +90,18 @@ function mediaLink(asset: MediaAsset, mediaPrefix: string): string | undefined {
 function renderMediaAsset(asset: MediaAsset, mediaPrefix: string): string {
   const localLink = mediaLink(asset, mediaPrefix);
   if (asset.status === 'downloaded' && localLink !== undefined) {
+    const filename = markdownInline(asset.filename);
     return asset.isImage
-      ? `![${asset.filename}](${localLink})`
-      : `[${asset.filename}](${localLink})`;
+      ? `![${filename}](${localLink})`
+      : `[${filename}](${localLink})`;
   }
+  const filename = markdownInline(asset.filename);
+  const originalUrl = markdownDestination(asset.originalUrl);
   if (asset.status === 'failed') {
-    const reason = asset.error ?? 'unknown error';
-    return `- Download failed: [${asset.filename}](${asset.originalUrl}) — ${reason}`;
+    const reason = markdownInline(asset.error ?? 'unknown error');
+    return `- Download failed: [${filename}](${originalUrl}) — ${reason}`;
   }
-  return `- [${asset.filename}](${asset.originalUrl}) (not downloaded)`;
+  return `- [${filename}](${originalUrl}) (not downloaded)`;
 }
 
 function renderForward(forward: ForwardedSnapshot, mediaPrefix: string): string[] {
@@ -113,8 +126,8 @@ function renderReply(message: NormalizedMessage): string | undefined {
   if (!replyTo.available) {
     return `> ↩ Replying to ([#${replyTo.messageId}]): [tin nhắn gốc đã bị xóa / không khả dụng]`;
   }
-  const targetName = replyTo.authorName ?? 'unknown';
-  const excerpt = replyTo.excerpt ?? '';
+  const targetName = markdownInline(replyTo.authorName ?? 'unknown');
+  const excerpt = markdownInline(replyTo.excerpt ?? '');
   return `> ↩ Replying to **${targetName}** ([#${replyTo.messageId}]): "${excerpt}"`;
 }
 
@@ -127,7 +140,7 @@ function renderMessage(
   },
 ): string {
   const lines: string[] = [
-    `### **${message.author.displayName}** (@${message.author.username}) · ${formatUtcMinute(message.timestamp)} · [#${message.id}]`,
+    `### **${markdownInline(message.author.displayName)}** (@${markdownInline(message.author.username)}) · ${formatUtcMinute(message.timestamp)} · [#${message.id}]`,
   ];
   const reply = renderReply(message);
   if (reply !== undefined) {
@@ -160,7 +173,7 @@ function renderMessage(
     if (thread !== undefined) {
       lines.push(
         '',
-        `Thread: [${thread.name} (${thread.messageCount} messages)](threads/${thread.filename})`,
+        `Thread: [${markdownInline(thread.name)} (${thread.messageCount} messages)](${markdownDestination(`threads/${thread.filename}`)})`,
       );
     }
   }
@@ -174,14 +187,14 @@ function renderHeader(
 ): string[] {
   const lines = ['# Discord Conversation Export', ''];
   if (bundle.guild !== undefined) {
-    lines.push(`- Guild: **${bundle.guild.name}** (\`${bundle.guild.id}\`)`);
+    lines.push(`- Guild: **${markdownInline(bundle.guild.name)}** (\`${bundle.guild.id}\`)`);
   }
-  lines.push(`- Channel: **#${bundle.channel.name}** (\`${bundle.channel.id}\`)`);
+  lines.push(`- Channel: **#${markdownInline(bundle.channel.name)}** (\`${bundle.channel.id}\`)`);
   if (bundle.channel.topic !== undefined && bundle.channel.topic !== null && bundle.channel.topic !== '') {
-    lines.push(`- Topic: ${bundle.channel.topic}`);
+    lines.push(`- Topic: ${markdownInline(bundle.channel.topic)}`);
   }
   if (input?.threadId !== undefined && input.threadName !== undefined) {
-    lines.push(`- Thread: **${input.threadName}** (\`${input.threadId}\`)`);
+    lines.push(`- Thread: **${markdownInline(input.threadName)}** (\`${input.threadId}\`)`);
   }
   lines.push(`- Exported at: ${bundle.exportedAt}`);
   lines.push(`- Messages: ${input?.messageCount ?? bundle.messageCount}`);

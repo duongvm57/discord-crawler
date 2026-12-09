@@ -280,3 +280,39 @@ test('filename sanitizer strips dangerous characters while preserving useful ext
   assert.equal(sanitizeFilename('...'), 'file');
   assert.equal(sanitizeFilename('archive.tar.gz'), 'archive.tar.gz');
 });
+
+test('media downloader applies a per-attempt timeout and marks stalled responses failed', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  let requests = 0;
+  const server = createServer((_request, _response) => {
+    requests += 1;
+  });
+  await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
+  t.after(async () => {
+    server.closeAllConnections();
+    await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+  });
+  const address = server.address();
+  assert.ok(address !== null && typeof address === 'object');
+  const message = messageWithMedia([
+    asset({
+      originalUrl: `http://127.0.0.1:${address.port}/stalled.png`,
+      filename: 'stalled.png',
+      isImage: true,
+    }),
+  ]);
+
+  const startedAt = Date.now();
+  await downloadMediaForMessages([message], {
+    outputDir,
+    mode: 'images',
+    requestTimeoutMs: 50,
+  });
+  const elapsedMs = Date.now() - startedAt;
+
+  assert.equal(message.media[0]?.status, 'failed');
+  assert.match(message.media[0]?.error ?? '', /timed out after 50ms/);
+  assert.equal(requests, 3);
+  assert.equal(elapsedMs < 1000, true);
+});

@@ -32,6 +32,11 @@ export interface PaginationWindow {
   limit?: number;
 }
 
+export interface MessageWindowResult {
+  messages: DiscordRawMessage[];
+  exhausted: boolean;
+}
+
 interface InternalMessageState {
   messages: NormalizedMessage[];
   seen: Set<string>;
@@ -49,6 +54,11 @@ interface CrawlState {
   threads: Map<string, InternalThreadState>;
   oldestMessageId?: string;
   newestMessageId?: string;
+}
+
+interface WindowRunResult {
+  freshCount: number;
+  exhausted: boolean;
 }
 
 function sortedRawById(messages: readonly DiscordRawMessage[]): DiscordRawMessage[] {
@@ -70,17 +80,19 @@ export async function fetchMessageWindow(
   channelId: string,
   window: PaginationWindow,
   onBatch: (messages: DiscordRawMessage[]) => Promise<void>,
-): Promise<DiscordRawMessage[]> {
-  const after = window.after === undefined ? undefined : resolveTimeBoundary(window.after);
-  const before = window.before === undefined ? undefined : resolveTimeBoundary(window.before);
+  countTowardLimit: (message: DiscordRawMessage) => boolean = () => true,
+): Promise<MessageWindowResult> {
+  const after = window.after === undefined ? undefined : resolveTimeBoundary(window.after, 'after');
+  const before = window.before === undefined ? undefined : resolveTimeBoundary(window.before, 'before');
   if (after !== undefined && before !== undefined && compareSnowflakes(after, before) >= 0) {
-    return [];
+    return { messages: [], exhausted: true };
   }
   const forward = after !== undefined && before === undefined;
   let cursor = forward ? after : before;
   let remaining = window.limit;
   const seen = new Set<string>();
   const collected: DiscordRawMessage[] = [];
+  let exhausted = false;
 
   while (remaining === undefined || remaining > 0) {
     const requestLimit = remaining === undefined ? 100 : Math.min(100, remaining);
@@ -99,6 +111,7 @@ export async function fetchMessageWindow(
 
     const batch = await client.fetchMessages(channelId, params);
     if (batch.length === 0) {
+      exhausted = true;
       break;
     }
 
@@ -114,9 +127,10 @@ export async function fetchMessageWindow(
 
     if (valid.length > 0) {
       collected.push(...valid);
+      const counted = valid.filter((message) => countTowardLimit(message)).length;
       await onBatch(valid);
       if (remaining !== undefined) {
-        remaining -= valid.length;
+        remaining -= counted;
       }
     }
 
@@ -137,16 +151,18 @@ export async function fetchMessageWindow(
       }
       cursor = oldest;
       if (after !== undefined && compareSnowflakes(oldest, after) <= 0) {
+        exhausted = true;
         break;
       }
     }
 
     if (batch.length < requestLimit) {
+      exhausted = true;
       break;
     }
   }
 
-  return collected;
+  return { messages: collected, exhausted };
 }
 
 function serializedThreads(states: ReadonlyMap<string, InternalThreadState>): CheckpointThreadState[] {
@@ -203,8 +219,10 @@ function isForbiddenError(error: unknown): boolean {
   }
   return typeof error === 'object'
     && error !== null
-    && 'code' in error
-    && error.code === 'API_FORBIDDEN';
+    && (
+      ('code' in error && error.code === 'API_FORBIDDEN')
+      || ('status' in error && error.status === 403)
+    );
 }
 
 function normalizeLimit(limit: number | undefined): number | undefined {
@@ -220,10 +238,10 @@ function resolvedRange(after: string | undefined, before: string | undefined): {
 } {
   const result: { after?: string; before?: string } = {};
   if (after !== undefined) {
-    result.after = resolveTimeBoundary(after);
+    result.after = resolveTimeBoundary(after, 'after');
   }
   if (before !== undefined) {
-    result.before = resolveTimeBoundary(before);
+    result.before = resolveTimeBoundary(before, 'before');
   }
   return result;
 }
@@ -243,6 +261,45 @@ function filterMessagesToOptions(
 ): NormalizedMessage[] {
   const range = resolvedRange(options.after, options.before);
   return messages.filter((message) => rawIdWithinRange(message.id, range.after, range.before));
+}
+
+function windowDirection(after: string | undefined, before: string | undefined): 'forward' | 'backward' {
+  return after !== undefined && before === undefined ? 'forward' : 'backward';
+}
+
+function windowFromOptions(options: CrawlOptions): PaginationWindow {
+  const window: PaginationWindow = {};
+  if (options.after !== undefined) {
+    window.after = options.after;
+  }
+  if (options.before !== undefined) {
+    window.before = options.before;
+  }
+  return window;
+}
+
+function continuationWindow(
+  options: CrawlOptions,
+  oldestMessageId: string,
+  newestMessageId: string,
+): PaginationWindow {
+  if (windowDirection(options.after, options.before) === 'forward') {
+    return { after: newestMessageId };
+  }
+  const window: PaginationWindow = { before: oldestMessageId };
+  if (options.after !== undefined) {
+    window.after = options.after;
+  }
+  return window;
+}
+
+function resolvedUserName(user: DiscordRawUser): string {
+  const globalName = user.global_name?.trim();
+  return globalName !== undefined && globalName !== '' ? globalName : user.username;
+}
+
+function stringRecord(values: ReadonlyMap<string, string>): Record<string, string> {
+  return Object.fromEntries([...values.entries()].sort(([left], [right]) => left.localeCompare(right)));
 }
 
 export async function crawlChannel(
@@ -284,17 +341,61 @@ export async function crawlChannel(
     }
   }
 
+  const resolvedUsers = new Map<string, string>(Object.entries(checkpoint?.resolvedUsers ?? {}));
+  const resolvedChannels = new Map<string, string>(Object.entries(checkpoint?.resolvedChannels ?? {}));
   const userCache = new Map<string, DiscordRawUser>();
+  for (const [userId, displayName] of resolvedUsers) {
+    userCache.set(userId, { id: userId, username: displayName, global_name: displayName });
+  }
   const messageLookup = new Map<string, DiscordRawMessage>();
-  const contextChannels: DiscordChannel[] = [...target.guildChannels];
+  const contextChannels: DiscordChannel[] = [];
+  const addContextChannel = (channel: DiscordChannel): void => {
+    const existingIndex = contextChannels.findIndex((candidate) => candidate.id === channel.id);
+    if (existingIndex >= 0) {
+      contextChannels[existingIndex] = channel;
+    } else {
+      contextChannels.push(channel);
+    }
+  };
+  addContextChannel(target.channel);
+  for (const channel of target.guildChannels) {
+    addContextChannel(channel);
+  }
+  for (const [channelId, channelName] of resolvedChannels) {
+    if (!contextChannels.some((channel) => channel.id === channelId)) {
+      addContextChannel({ id: channelId, name: channelName, type: 0 });
+    }
+  }
   const rawMainMessages: DiscordRawMessage[] = [];
 
+  const rememberNormalizedAuthors = (messages: readonly NormalizedMessage[]): void => {
+    for (const message of messages) {
+      resolvedUsers.set(message.author.id, message.author.displayName);
+      if (message.replyTo?.authorId !== undefined && message.replyTo.authorName !== undefined) {
+        resolvedUsers.set(message.replyTo.authorId, message.replyTo.authorName);
+      }
+    }
+  };
+
   const persistCheckpoint = async (): Promise<void> => {
+    for (const [userId, user] of userCache) {
+      resolvedUsers.set(userId, resolvedUserName(user));
+    }
+    rememberNormalizedAuthors(state.main.messages);
+    for (const threadState of state.threads.values()) {
+      rememberNormalizedAuthors(threadState.messages);
+    }
+    for (const channel of contextChannels) {
+      resolvedChannels.set(channel.id, channel.name);
+    }
+
     await saveCrawlCheckpoint(options.outputDir, {
       channelId: target.channel.id,
       guildId: target.guild?.id,
       messages: sortMessagesAscending([...state.main.messages]),
       threads: serializedThreads(state.threads),
+      resolvedUsers: stringRecord(resolvedUsers),
+      resolvedChannels: stringRecord(resolvedChannels),
       oldestMessageId: state.oldestMessageId,
       newestMessageId: state.newestMessageId,
       completedThreads: [...completedThreadIds],
@@ -305,7 +406,7 @@ export async function crawlChannel(
     batch: readonly DiscordRawMessage[],
     targetState: InternalMessageState,
     isMainChannel: boolean,
-  ): Promise<void> => {
+  ): Promise<number> => {
     indexRawMessages(batch, messageLookup);
     if (isMainChannel) {
       rawMainMessages.push(...batch);
@@ -314,7 +415,7 @@ export async function crawlChannel(
     const fresh = batch.filter((message) => !targetState.seen.has(message.id));
     if (fresh.length === 0) {
       await persistCheckpoint();
-      return;
+      return 0;
     }
     for (const message of fresh) {
       targetState.seen.add(message.id);
@@ -340,6 +441,7 @@ export async function crawlChannel(
       state.newestMessageId = maxSnowflake(ids);
     }
     await persistCheckpoint();
+    return fresh.length;
   };
 
   const runWindow = async (
@@ -347,16 +449,21 @@ export async function crawlChannel(
     targetState: InternalMessageState,
     isMainChannel: boolean,
     window: PaginationWindow,
-  ): Promise<number> => {
-    const fetched = await fetchMessageWindow(
+  ): Promise<WindowRunResult> => {
+    let freshCount = 0;
+    const result = await fetchMessageWindow(
       client,
       channelId,
       window,
       async (batch) => {
-        await processBatch(batch, targetState, isMainChannel);
+        freshCount += await processBatch(batch, targetState, isMainChannel);
       },
+      (message) => !targetState.seen.has(message.id),
     );
-    return fetched.length;
+    return {
+      freshCount,
+      exhausted: result.exhausted,
+    };
   };
 
   const totalLimit = normalizeLimit(options.limit);
@@ -371,29 +478,30 @@ export async function crawlChannel(
     if (remainingMainLimit !== undefined) {
       effectiveWindow.limit = remainingMainLimit;
     }
-    const fetchedCount = await runWindow(target.channel.id, state.main, true, effectiveWindow);
+    const result = await runWindow(target.channel.id, state.main, true, effectiveWindow);
     if (remainingMainLimit !== undefined) {
-      remainingMainLimit = Math.max(0, remainingMainLimit - fetchedCount);
+      remainingMainLimit = Math.max(0, remainingMainLimit - result.freshCount);
     }
   };
 
   if (checkpoint !== undefined && options.after === undefined && options.before === undefined) {
-    if (checkpoint.newestMessageId !== undefined) {
-      await consumeMainWindow({ after: checkpoint.newestMessageId });
+    if (state.newestMessageId !== undefined) {
+      await consumeMainWindow({ after: state.newestMessageId });
     }
-    if (checkpoint.oldestMessageId !== undefined) {
-      await consumeMainWindow({ before: checkpoint.oldestMessageId });
+    if (state.oldestMessageId !== undefined) {
+      await consumeMainWindow({ before: state.oldestMessageId });
     }
-    if (checkpoint.oldestMessageId === undefined && checkpoint.newestMessageId === undefined) {
+    if (state.oldestMessageId === undefined && state.newestMessageId === undefined) {
       await consumeMainWindow({});
     }
   } else {
-    const initialWindow: PaginationWindow = {};
-    if (options.after !== undefined) {
-      initialWindow.after = options.after;
-    }
-    if (options.before !== undefined) {
-      initialWindow.before = options.before;
+    let initialWindow = windowFromOptions(options);
+    if (
+      checkpointMessages.length > 0
+      && state.oldestMessageId !== undefined
+      && state.newestMessageId !== undefined
+    ) {
+      initialWindow = continuationWindow(options, state.oldestMessageId, state.newestMessageId);
     }
     await consumeMainWindow(initialWindow);
   }
@@ -411,26 +519,29 @@ export async function crawlChannel(
   };
 
   if (options.includeThreads) {
-    if (target.guild !== undefined) {
+    const isDirectMessageTarget = target.channel.type === 1
+      || target.channel.type === 3
+      || target.channel.guildId === undefined;
+    const canListServerThreads = !isDirectMessageTarget;
+    if (canListServerThreads && target.guild !== undefined) {
       const activeThreads = await client.listActiveGuildThreads(target.guild.id);
       for (const thread of activeThreads) {
         addThread(thread);
       }
     }
 
-    const archivedPublic = await client.listArchivedThreads(target.channel.id, 'public');
-    for (const thread of archivedPublic) {
-      addThread(thread);
-    }
-
-    try {
-      const archivedPrivate = await client.listArchivedThreads(target.channel.id, 'private');
-      for (const thread of archivedPrivate) {
-        addThread(thread);
-      }
-    } catch (error) {
-      if (!isForbiddenError(error)) {
-        throw error;
+    if (canListServerThreads) {
+      for (const kind of ['public', 'private'] as const) {
+        try {
+          const archivedThreads = await client.listArchivedThreads(target.channel.id, kind);
+          for (const thread of archivedThreads) {
+            addThread(thread);
+          }
+        } catch (error) {
+          if (!isForbiddenError(error)) {
+            throw error;
+          }
+        }
       }
     }
 
@@ -464,7 +575,7 @@ export async function crawlChannel(
           completed: false,
         });
       }
-      contextChannels.push(discovered.thread);
+      addContextChannel(discovered.thread);
     }
 
     for (const threadState of state.threads.values()) {
@@ -476,40 +587,41 @@ export async function crawlChannel(
       let remainingThreadLimit = totalLimit === undefined
         ? undefined
         : Math.max(0, totalLimit - existingThreadInRange);
-      const consumeThreadWindow = async (window: PaginationWindow): Promise<void> => {
+      const consumeThreadWindow = async (window: PaginationWindow): Promise<WindowRunResult> => {
         if (remainingThreadLimit === 0) {
-          return;
+          return { freshCount: 0, exhausted: false };
         }
         const effectiveWindow = { ...window };
         if (remainingThreadLimit !== undefined) {
           effectiveWindow.limit = remainingThreadLimit;
         }
-        const fetchedCount = await runWindow(threadState.id, threadState, false, effectiveWindow);
+        const result = await runWindow(threadState.id, threadState, false, effectiveWindow);
         if (remainingThreadLimit !== undefined) {
-          remainingThreadLimit = Math.max(0, remainingThreadLimit - fetchedCount);
+          remainingThreadLimit = Math.max(0, remainingThreadLimit - result.freshCount);
         }
+        return result;
       };
 
       const sortedExisting = sortMessagesAscending([...threadState.messages]);
       const oldest = minSnowflake(sortedExisting.map((message) => message.id));
       const newest = maxSnowflake(sortedExisting.map((message) => message.id));
+      let exhausted = false;
       if (oldest !== undefined && newest !== undefined && options.after === undefined && options.before === undefined) {
-        await consumeThreadWindow({ after: newest });
-        await consumeThreadWindow({ before: oldest });
+        const newerResult = await consumeThreadWindow({ after: newest });
+        const olderResult = await consumeThreadWindow({ before: oldest });
+        exhausted = newerResult.exhausted && olderResult.exhausted;
       } else {
-        const window: PaginationWindow = {};
-        if (options.after !== undefined) {
-          window.after = options.after;
-        }
-        if (options.before !== undefined) {
-          window.before = options.before;
-        }
-        await consumeThreadWindow(window);
+        const window = oldest !== undefined && newest !== undefined
+          ? continuationWindow(options, oldest, newest)
+          : windowFromOptions(options);
+        exhausted = (await consumeThreadWindow(window)).exhausted;
       }
 
-      threadState.completed = true;
-      completedThreadIds.add(threadState.id);
-      await persistCheckpoint();
+      if (exhausted) {
+        threadState.completed = true;
+        completedThreadIds.add(threadState.id);
+        await persistCheckpoint();
+      }
     }
   }
 

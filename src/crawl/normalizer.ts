@@ -392,7 +392,7 @@ export function finalizeNormalizedMessages(
 
   for (const normalized of messages) {
     const raw = lookup.get(messageLookupKey(normalized.channelId, normalized.id));
-    normalized.content = resolveMentions(normalized.rawContent, users, channels);
+    normalized.content = resolveMentions(raw === undefined ? normalized.content : normalized.rawContent, users, channels);
     if (raw === undefined) {
       continue;
     }
