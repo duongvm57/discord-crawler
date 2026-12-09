@@ -84,7 +84,7 @@ test('redacts Authorization header values in plain, JSON, and query-like formats
   );
   assert.equal(
     redactSensitiveText(`authorization=${discordToken}&foo=1`),
-    `authorization=${REDACTED_VALUE}&foo=1`,
+    `authorization=${REDACTED_VALUE}`,
   );
   assert.equal(
     redactSensitiveText(`foo=1&authorization=${discordToken}`),
@@ -103,7 +103,7 @@ test('redacts X-* header values in plain, JSON, and query-like formats', () => {
   );
   assert.equal(
     redactSensitiveText('x-discord-locale=en-US&z=1'),
-    `x-discord-locale=${REDACTED_VALUE}&z=1`,
+    `x-discord-locale=${REDACTED_VALUE}`,
   );
   assert.equal(
     redactSensitiveText('z=1&x-contextual-properties=abcdef'),
@@ -122,7 +122,7 @@ test('redacts Cookie and Set-Cookie header values completely', () => {
   );
   assert.equal(
     redactSensitiveText('cookie=session=abc&foo=1'),
-    `cookie=${REDACTED_VALUE}&foo=1`,
+    `cookie=${REDACTED_VALUE}`,
   );
   assert.equal(
     redactSensitiveText('Set-Cookie: a=b; Expires=Wed, 21 Oct 2015 07:28:00 GMT\nnext'),
@@ -214,6 +214,86 @@ test('escaped JSON redaction handles escaped quotes and backslashes inside value
     authorization: REDACTED_VALUE,
     safe: 'keep-me',
   });
+});
+
+test('redacts inline sensitive headers after prefixes through end of line', () => {
+  assert.equal(
+    redactSensitiveText('Error: X-Test-Header: alpha beta gamma'),
+    `Error: X-Test-Header: ${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('safe before\nError: X-Test-Header: alpha beta gamma\nsafe after'),
+    `safe before\nError: X-Test-Header: ${REDACTED_VALUE}\nsafe after`,
+  );
+});
+
+test('constructed errors redact inline authorization headers in message and inspection', () => {
+  const secret = 'x-secret-value';
+  const error = new DiscordCrawlerError('TEST', `prefix Authorization: Bearer ${secret} suffix`);
+  const inspected = inspect(error, { depth: null });
+
+  assert.equal(error.message, `prefix Authorization: ${REDACTED_VALUE}`);
+  assert.equal(error.message.includes(secret), false);
+  assert.equal(inspected.includes(secret), false);
+});
+
+test('unquoted sensitive assignments fail closed through end of line', () => {
+  assert.equal(
+    redactSensitiveText('authorization=Bearer x-secret-value'),
+    `authorization=${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('x-test-header=alpha beta gamma'),
+    `x-test-header=${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('cookie=a=1&b=2; session=secret'),
+    `cookie=${REDACTED_VALUE}`,
+  );
+  assert.equal(
+    redactSensitiveText('set-cookie=a=1&b=2; session=secret'),
+    `set-cookie=${REDACTED_VALUE}`,
+  );
+});
+
+test('redacts URL query authorization without consuming following query parameters', () => {
+  assert.equal(
+    redactSensitiveText('https://example.com/path?authorization=secret123&limit=50'),
+    `https://example.com/path?authorization=${REDACTED_VALUE}&limit=50`,
+  );
+  assert.equal(
+    redactSensitiveText('https://example.com/path?foo=1&x-test-header=secret123&limit=50'),
+    `https://example.com/path?foo=1&x-test-header=${REDACTED_VALUE}&limit=50`,
+  );
+});
+
+test('redacts doubly and triply escaped nested JSON sensitive values', () => {
+  const secret = 'x-secret-value';
+
+  for (const depth of [2, 3]) {
+    let serialized = JSON.stringify({
+      authorization: secret,
+      'x-test-header': secret,
+      safe: 'keep-me',
+    });
+    for (let layer = 1; layer < depth; layer += 1) {
+      serialized = JSON.stringify({ error: serialized });
+    }
+
+    const redacted = redactSensitiveText(serialized);
+    assert.equal(redacted.includes(secret), false);
+    assert.equal(redacted.includes('keep-me'), true);
+
+    let decoded: unknown = JSON.parse(redacted);
+    for (let layer = 1; layer < depth; layer += 1) {
+      decoded = JSON.parse((decoded as { error: string }).error);
+    }
+    assert.deepEqual(decoded, {
+      authorization: REDACTED_VALUE,
+      'x-test-header': REDACTED_VALUE,
+      safe: 'keep-me',
+    });
+  }
 });
 
 test('redacts exact extra secrets first and ignores empty secrets', () => {
