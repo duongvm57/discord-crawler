@@ -433,6 +433,135 @@ test('resume preserves resolved user and channel mentions when no new messages a
   assert.equal(resumed.messages[0]?.content, `hello @Alice A in #${channel.name}`);
 });
 
+test('resume polls newer replies in completed threads without backfilling them again', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const thread: DiscordThread = {
+    id: '100000000000000101',
+    name: 'completed-thread',
+    type: 11,
+    parentId: channel.id,
+  };
+  const parent = rawMessage(1, {
+    thread: {
+      id: thread.id,
+      name: thread.name,
+      type: thread.type,
+      parent_id: channel.id,
+    },
+  });
+  const firstReply = {
+    ...rawMessage(2),
+    id: snowflake(51),
+    channel_id: thread.id,
+    content: 't1',
+  };
+  const secondReply = {
+    ...rawMessage(3),
+    id: snowflake(52),
+    channel_id: thread.id,
+    content: 't2',
+  };
+  const first = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: [firstReply],
+    },
+    activeThreads: [thread],
+  });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, { includeThreads: true }));
+  assert.deepEqual(firstBundle.threads[0]?.messages.map((message) => message.content), ['t1']);
+  const firstCheckpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    completedThreads?: string[];
+  };
+  assert.deepEqual(firstCheckpoint.completedThreads, [thread.id]);
+
+  const second = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: [firstReply, secondReply],
+    },
+    activeThreads: [thread],
+  });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    resume: true,
+  }));
+
+  assert.deepEqual(resumed.threads[0]?.messages.map((message) => message.content), ['t1', 't2']);
+  const threadParams = second.fetchCalls
+    .filter((call) => call.channelId === thread.id)
+    .map((call) => call.params);
+  assert.equal(threadParams.some((params) => params?.before === firstReply.id), false);
+  assert.deepEqual(threadParams, [{ limit: 100, after: firstReply.id }]);
+  const resumedCheckpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    threads?: Array<{ id?: string; completed?: boolean; messages?: Array<{ content?: string }> }>;
+  };
+  const checkpointThread = resumedCheckpoint.threads?.find((entry) => entry.id === thread.id);
+  assert.equal(checkpointThread?.completed, true);
+  assert.deepEqual(checkpointThread?.messages?.map((message) => message.content), ['t1', 't2']);
+});
+
+test('completed thread forward resume honors upper bounds and remaining limit', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const thread: DiscordThread = {
+    id: '100000000000000101',
+    name: 'bounded-completed-thread',
+    type: 11,
+    parentId: channel.id,
+  };
+  const parent = rawMessage(1, {
+    thread: {
+      id: thread.id,
+      name: thread.name,
+      type: thread.type,
+      parent_id: channel.id,
+    },
+  });
+  const replies = [2, 3, 4, 5].map((index) => ({
+    ...rawMessage(index),
+    id: snowflake(50 + index),
+    channel_id: thread.id,
+    content: `t${index - 1}`,
+  }));
+  const [firstReply] = replies;
+  assert.ok(firstReply !== undefined);
+  const first = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: [firstReply],
+    },
+    activeThreads: [thread],
+  });
+  await crawlChannel(first.client, crawlOptions(outputDir, { includeThreads: true }));
+
+  const second = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: replies,
+    },
+    activeThreads: [thread],
+  });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    resume: true,
+    after: snowflake(50),
+    before: snowflake(55),
+    limit: 2,
+  }));
+
+  assert.deepEqual(resumed.threads[0]?.messages.map((message) => message.content), ['t1', 't2']);
+  const threadCall = second.fetchCalls.find((call) => call.channelId === thread.id);
+  assert.equal(threadCall?.params?.after, firstReply.id);
+  assert.equal(threadCall?.params?.limit, 1);
+  const checkpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    threads?: Array<{ id?: string; completed?: boolean }>;
+  };
+  assert.equal(checkpoint.threads?.find((entry) => entry.id === thread.id)?.completed, true);
+});
+
 test('thread interrupted by limit stays incomplete and resume backfills older history', async (t) => {
   const outputDir = await tempDirectory();
   t.after(async () => rm(outputDir, { recursive: true, force: true }));

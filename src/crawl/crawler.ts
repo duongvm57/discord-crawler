@@ -30,6 +30,7 @@ export interface PaginationWindow {
   after?: string;
   before?: string;
   limit?: number;
+  direction?: 'forward' | 'backward';
 }
 
 export interface MessageWindowResult {
@@ -87,7 +88,9 @@ export async function fetchMessageWindow(
   if (after !== undefined && before !== undefined && compareSnowflakes(after, before) >= 0) {
     return { messages: [], exhausted: true };
   }
-  const forward = after !== undefined && before === undefined;
+  const forward = window.direction === undefined
+    ? after !== undefined && before === undefined
+    : window.direction === 'forward';
   let cursor = forward ? after : before;
   let remaining = window.limit;
   const seen = new Set<string>();
@@ -145,6 +148,10 @@ export async function fetchMessageWindow(
         break;
       }
       cursor = newest;
+      if (before !== undefined && compareSnowflakes(newest, before) >= 0) {
+        exhausted = true;
+        break;
+      }
     } else {
       if (cursor !== undefined && compareSnowflakes(oldest, cursor) >= 0) {
         break;
@@ -289,6 +296,22 @@ function continuationWindow(
   const window: PaginationWindow = { before: oldestMessageId };
   if (options.after !== undefined) {
     window.after = options.after;
+  }
+  return window;
+}
+
+function completedThreadForwardWindow(options: CrawlOptions, newestMessageId: string): PaginationWindow | undefined {
+  const range = resolvedRange(options.after, options.before);
+  let after = newestMessageId;
+  if (range.after !== undefined && compareSnowflakes(range.after, newestMessageId) > 0) {
+    after = range.after;
+  }
+  if (range.before !== undefined && compareSnowflakes(range.before, after) <= 0) {
+    return undefined;
+  }
+  const window: PaginationWindow = { after, direction: 'forward' };
+  if (range.before !== undefined) {
+    window.before = range.before;
   }
   return window;
 }
@@ -579,10 +602,6 @@ export async function crawlChannel(
     }
 
     for (const threadState of state.threads.values()) {
-      if (threadState.completed) {
-        continue;
-      }
-
       const existingThreadInRange = countExistingWithinRange(threadState.messages, options.after, options.before);
       let remainingThreadLimit = totalLimit === undefined
         ? undefined
@@ -605,6 +624,22 @@ export async function crawlChannel(
       const sortedExisting = sortMessagesAscending([...threadState.messages]);
       const oldest = minSnowflake(sortedExisting.map((message) => message.id));
       const newest = maxSnowflake(sortedExisting.map((message) => message.id));
+      if (threadState.completed) {
+        if (oldest !== undefined && newest !== undefined) {
+          const window = completedThreadForwardWindow(options, newest);
+          if (window !== undefined) {
+            await consumeThreadWindow(window);
+          }
+        } else {
+          const result = await consumeThreadWindow(windowFromOptions(options));
+          if (!result.exhausted && windowDirection(options.after, options.before) === 'backward') {
+            threadState.completed = false;
+            completedThreadIds.delete(threadState.id);
+          }
+        }
+        continue;
+      }
+
       let exhausted = false;
       if (oldest !== undefined && newest !== undefined && options.after === undefined && options.before === undefined) {
         const newerResult = await consumeThreadWindow({ after: newest });
