@@ -1,6 +1,6 @@
-# Architecture & Module Contract — `discord-crawler`
+# Architecture and module contract for `discord-crawler`
 
-Tài liệu này là **source of truth** về kiến trúc, contract giữa các module và tiêu chí nghiệm thu của `discord-crawler`. Lead quản lý tài liệu này; mọi Peer triển khai đúng theo contract và không tự ý thay đổi interface dùng chung.
+This document is the source of truth for the `discord-crawler` architecture, module contracts, and slice acceptance criteria. Lead maintains this file. Workers implement against the shared contract and do not change shared interfaces without Lead approval.
 
 ---
 
@@ -41,8 +41,7 @@ Xây dựng công cụ CLI **read-only** để crawl và xuất dữ liệu hộ
 
 ```text
 discord-crawler/
-├── .paseo-slp/
-│   └── workspace-protocol.md   # Lead sở hữu
+├── AGENTS.md                   # Lead sở hữu (poteto-mode workflow)
 ├── ARCHITECTURE.md             # Lead sở hữu
 ├── README.md                   # Lead sở hữu
 ├── package.json                # Slice 0 (Bootstrap)
