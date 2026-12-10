@@ -123,6 +123,38 @@ export interface SelectionSummaryInput {
   resume?: boolean;
 }
 
+export interface DateRangeBoundsValid {
+  invalid: false;
+  after?: string;
+  before?: string;
+}
+
+export interface DateRangeBoundsInvalid {
+  invalid: true;
+  error: string;
+}
+
+export type DateRangeBoundsResult = DateRangeBoundsValid | DateRangeBoundsInvalid;
+
+export interface DateRangeValues {
+  from: string;
+  to: string;
+}
+
+export interface IncrementalUpdatePayload {
+  channel: string;
+  guild?: string;
+  after?: string;
+  before?: string;
+  resume: true;
+  outputName: string;
+}
+
+export function resolveDateRangeBounds(fromDateStr: unknown, toDateStr: unknown): DateRangeBoundsResult;
+export function monthDateRange(year: unknown, month: unknown): DateRangeValues | undefined;
+export function shiftDateRangeByMonth(fromDateStr: unknown, toDateStr: unknown, delta: unknown): DateRangeValues | undefined;
+export function formatRangeSuffix(fromDateStr: unknown, toDateStr: unknown): string;
+export function buildIncrementalUpdatePayload(exportId: unknown, bundle: unknown): IncrementalUpdatePayload | undefined;
 export function resolveCrawlPreset(presetId: unknown, nowMs?: number): CrawlPresetResolution | undefined;
 export function filterSelectableChannels(channels: readonly HelperChannel[], threads: readonly HelperThread[], query?: unknown): SelectableChannel[];
 export function buildSelectionSummary(selection?: SelectionSummaryInput): string;

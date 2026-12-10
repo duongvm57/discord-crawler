@@ -1,13 +1,18 @@
 import {
   buildFilteredMarkdown,
+  buildIncrementalUpdatePayload,
   buildMediaUrl,
   buildSelectionSummary,
   filterMessages,
   filterSelectableChannels,
+  formatRangeSuffix,
   formatTimestamp,
   isSafeHttpUrl,
+  monthDateRange,
   parseMessageSegments,
   resolveCrawlPreset,
+  resolveDateRangeBounds,
+  shiftDateRangeByMonth,
   suggestOutputName,
 } from './viewer-helpers.js';
 
@@ -52,6 +57,16 @@ const ICON_SHAPES = {
   ],
   chevron: [
     ['path', { d: 'm9 18 6-6-6-6' }],
+  ],
+  'chevron-left': [
+    ['path', { d: 'm15 18-6-6 6-6' }],
+  ],
+  'chevron-right': [
+    ['path', { d: 'm9 18 6-6-6-6' }],
+  ],
+  'arrow-right': [
+    ['path', { d: 'M5 12h14' }],
+    ['path', { d: 'm13 6 6 6-6 6' }],
   ],
   check: [
     ['path', { d: 'm5 13 4 4L19 7' }],
@@ -106,6 +121,7 @@ const state = {
   channelsRequestSeq: 0,
   scopePreset: '200',
   scopeCustom: false,
+  rangeInitialized: false,
   mediaMode: 'images',
   currentJob: undefined,
   currentEventSource: undefined,
@@ -569,42 +585,188 @@ async function loadDms() {
   }
 }
 
-function suggestOutputFromChannelName(channelName) {
+function isRangeScopeMode() {
+  return state.scopePreset === 'range' && !state.scopeCustom;
+}
+
+function currentChannelSelection() {
+  const manualChannel = elements.channelManualInput.value.trim();
+  const isDm = state.sourceType === 'dm';
+  const target = isDm ? selectedDm() : selectedChannel();
+  const manualLooksNamed = manualChannel !== '' && !/^\d{15,25}$/u.test(manualChannel);
+  return {
+    manualChannel,
+    isDm,
+    channelName: manualLooksNamed ? manualChannel : target?.name ?? '',
+    channelId: manualChannel !== '' && !manualLooksNamed ? manualChannel : target?.id ?? '',
+  };
+}
+
+function refreshOutputNameSuggestion() {
   if (state.outputNameTouched) {
     return;
   }
-  const suggestion = suggestOutputName(channelName);
+  const channelName = currentChannelSelection().channelName.trim();
+  if (channelName === '') {
+    return;
+  }
+  const base = suggestOutputName(channelName);
+  const suffix = isRangeScopeMode()
+    ? formatRangeSuffix(elements.rangeFromInput.value, elements.rangeToInput.value)
+    : '';
+  const maxBaseLength = suffix === '' ? 60 : Math.max(1, 80 - suffix.length - 1);
+  const trimmedBase = base.slice(0, maxBaseLength).replace(/-+$/u, '');
+  const suggestion = suffix === '' ? base : `${trimmedBase}-${suffix}`;
   elements.outputNameInput.value = suggestion;
   elements.outputNameInput.placeholder = suggestion;
 }
 
+function displayDateInputValue(value) {
+  const parts = String(value).split('-');
+  if (parts.length !== 3) {
+    return value;
+  }
+  return `${parts[2]}/${parts[1]}/${parts[0]}`;
+}
+
+function rangeScopeLabel() {
+  const from = elements.rangeFromInput.value;
+  const to = elements.rangeToInput.value;
+  if (from !== '' && to !== '') {
+    return `${displayDateInputValue(from)} → ${displayDateInputValue(to)}`;
+  }
+  if (from !== '') {
+    return `${displayDateInputValue(from)} → hiện tại`;
+  }
+  if (to !== '') {
+    return `Đến ${displayDateInputValue(to)}`;
+  }
+  return 'Từ – Đến';
+}
+
+function currentRangeValidationError() {
+  if (!isRangeScopeMode()) {
+    return '';
+  }
+  const bounds = resolveDateRangeBounds(elements.rangeFromInput.value, elements.rangeToInput.value);
+  return bounds.invalid === true ? bounds.error : '';
+}
+
+function updateRangePanel() {
+  const visible = isRangeScopeMode();
+  elements.dateRangePanel.classList.toggle('hidden', !visible);
+  const error = currentRangeValidationError();
+  elements.dateRangeError.textContent = error;
+  elements.dateRangeError.classList.toggle('hidden', error === '');
+  for (const input of [elements.rangeFromInput, elements.rangeToInput]) {
+    input.setAttribute('aria-invalid', error === '' ? 'false' : 'true');
+  }
+}
+
+function syncRangeAdvancedInputs() {
+  const bounds = resolveDateRangeBounds(elements.rangeFromInput.value, elements.rangeToInput.value);
+  elements.limitInput.value = '';
+  elements.afterInput.value = bounds.invalid === true ? '' : bounds.after ?? '';
+  elements.beforeInput.value = bounds.invalid === true ? '' : bounds.before ?? '';
+  elements.afterDateInput.value = '';
+  elements.beforeDateInput.value = '';
+}
+
+function applyRangeInputValues(from, to) {
+  elements.rangeFromInput.value = from;
+  elements.rangeToInput.value = to;
+  syncRangeAdvancedInputs();
+  refreshOutputNameSuggestion();
+  updateSelectionSummary();
+}
+
+function handleRangeInputChange() {
+  applyRangeInputValues(elements.rangeFromInput.value, elements.rangeToInput.value);
+}
+
+function initializeRangeInputs() {
+  if (state.rangeInitialized) {
+    return;
+  }
+  state.rangeInitialized = true;
+  if (elements.rangeFromInput.value !== '' || elements.rangeToInput.value !== '') {
+    return;
+  }
+  const now = new Date();
+  const currentMonth = monthDateRange(now.getFullYear(), now.getMonth() + 1);
+  const previousMonth = currentMonth === undefined
+    ? undefined
+    : shiftDateRangeByMonth(currentMonth.from, currentMonth.to, -1);
+  if (previousMonth !== undefined) {
+    elements.rangeFromInput.value = previousMonth.from;
+    elements.rangeToInput.value = previousMonth.to;
+  }
+}
+
+function localDateInputValue(date) {
+  const year = String(date.getFullYear()).padStart(4, '0');
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function applyMonthRange(delta) {
+  const now = new Date();
+  const currentMonth = monthDateRange(now.getFullYear(), now.getMonth() + 1);
+  if (currentMonth === undefined) {
+    return;
+  }
+  const target = delta === 0 ? currentMonth : shiftDateRangeByMonth(currentMonth.from, currentMonth.to, delta);
+  if (target !== undefined) {
+    applyRangeInputValues(target.from, target.to);
+  }
+}
+
+function shiftVisibleRange(delta) {
+  let target = shiftDateRangeByMonth(elements.rangeFromInput.value, elements.rangeToInput.value, delta);
+  if (target === undefined) {
+    const now = new Date();
+    const currentMonth = monthDateRange(now.getFullYear(), now.getMonth() + 1);
+    target = currentMonth === undefined ? undefined : shiftDateRangeByMonth(currentMonth.from, currentMonth.to, delta);
+  }
+  if (target !== undefined) {
+    applyRangeInputValues(target.from, target.to);
+  }
+}
+
+function applyLast90Days() {
+  const to = new Date();
+  const from = new Date(to);
+  from.setDate(from.getDate() - 90);
+  applyRangeInputValues(localDateInputValue(from), localDateInputValue(to));
+}
+
 function updateSelectionSummary() {
-  const manualChannel = elements.channelManualInput.value.trim();
   const manualGuild = elements.guildManualInput.value.trim();
   const guild = selectedGuild();
-  const channel = selectedChannel();
-  const dm = selectedDm();
-  const isDm = state.sourceType === 'dm';
-  const target = isDm ? dm : channel;
-  const manualLooksNamed = manualChannel !== '' && !/^\d{15,25}$/u.test(manualChannel);
-  const channelName = manualLooksNamed ? manualChannel : target?.name ?? '';
-  const channelId = manualChannel !== '' && !manualLooksNamed ? manualChannel : target?.id ?? '';
+  const selection = currentChannelSelection();
   const preset = resolveCrawlPreset(state.scopePreset);
+  const scopeLabel = isRangeScopeMode()
+    ? rangeScopeLabel()
+    : state.scopeCustom ? 'Tùy chỉnh' : preset?.label ?? 'Tùy chỉnh';
   const summary = buildSelectionSummary({
     sourceType: state.sourceType,
     guildName: manualGuild !== '' && manualGuild !== guild?.id ? manualGuild : guild?.name,
-    channelName,
-    channelId,
-    scopeLabel: state.scopeCustom ? 'Tùy chỉnh' : preset?.label ?? 'Tùy chỉnh',
+    channelName: selection.channelName,
+    channelId: selection.channelId,
+    scopeLabel,
     mediaLabel: mediaLabels.get(state.mediaMode) ?? 'Chỉ ảnh',
     includeThreads: elements.includeThreadsInput.checked,
     resume: elements.resumeInput.checked,
   });
   elements.selectionSummary.textContent = summary;
-  const ready = manualChannel !== '' || channelId !== '';
+  const ready = selection.manualChannel !== '' || selection.channelId !== '';
+  const rangeError = currentRangeValidationError();
+  updateRangePanel();
   elements.selectionSummary.classList.toggle('ready', ready);
-  elements.startCrawlButton.disabled = !ready || state.jobActive;
-  elements.guildManualInput.disabled = isDm;
+  elements.startCrawlButton.disabled = !ready || state.jobActive || rangeError !== '';
+  elements.guildManualInput.disabled = selection.isDm;
+  updateIncrementalButtonState();
 }
 
 function selectGuild(guild) {
@@ -622,7 +784,7 @@ function selectGuild(guild) {
 function selectChannel(channel) {
   state.selectedChannelId = channel.id;
   elements.channelManualInput.value = channel.id;
-  suggestOutputFromChannelName(channel.name);
+  refreshOutputNameSuggestion();
   renderChannelList();
   updateSelectionSummary();
 }
@@ -630,7 +792,7 @@ function selectChannel(channel) {
 function selectDm(channel) {
   state.selectedDmId = channel.id;
   elements.channelManualInput.value = channel.id;
-  suggestOutputFromChannelName(channel.name);
+  refreshOutputNameSuggestion();
   renderDmList();
   updateSelectionSummary();
 }
@@ -671,7 +833,7 @@ function syncManualChannel() {
     }
   }
   if (value !== '' && !/^\d{15,25}$/u.test(value)) {
-    suggestOutputFromChannelName(value);
+    refreshOutputNameSuggestion();
   }
   updateSelectionSummary();
 }
@@ -714,6 +876,16 @@ function setActiveButtonInGroup(group, predicate) {
 }
 
 function applyScopePreset(presetId) {
+  if (presetId === 'range') {
+    state.scopePreset = 'range';
+    state.scopeCustom = false;
+    initializeRangeInputs();
+    syncRangeAdvancedInputs();
+    setActiveButtonInGroup(elements.scopePresetGroup, (button) => button.dataset.preset === 'range');
+    refreshOutputNameSuggestion();
+    updateSelectionSummary();
+    return;
+  }
   const preset = resolveCrawlPreset(presetId);
   if (preset === undefined) {
     return;
@@ -726,12 +898,14 @@ function applyScopePreset(presetId) {
   elements.afterDateInput.value = '';
   elements.beforeDateInput.value = '';
   setActiveButtonInGroup(elements.scopePresetGroup, (button) => button.dataset.preset === preset.id);
+  refreshOutputNameSuggestion();
   updateSelectionSummary();
 }
 
 function markScopeCustom() {
   state.scopeCustom = true;
   setActiveButtonInGroup(elements.scopePresetGroup, () => false);
+  refreshOutputNameSuggestion();
   updateSelectionSummary();
 }
 
@@ -782,6 +956,18 @@ function buildCrawlPayload() {
   const outputName = elements.outputNameInput.value.trim();
   if (outputName !== '') {
     payload.outputName = outputName;
+  }
+  if (isRangeScopeMode()) {
+    const bounds = resolveDateRangeBounds(elements.rangeFromInput.value, elements.rangeToInput.value);
+    if (bounds.invalid === true) {
+      throw new Error(bounds.error);
+    }
+    if (bounds.after !== undefined) {
+      payload.after = bounds.after;
+    }
+    if (bounds.before !== undefined) {
+      payload.before = bounds.before;
+    }
   }
   const limit = integerOrUndefined(elements.limitInput.value);
   if (limit !== undefined) {
@@ -939,6 +1125,7 @@ async function restoreRunningJob() {
     const active = jobs.find((job) => isActiveJobStatus(job.status));
     if (active !== undefined) {
       state.currentJob = active;
+      state.jobActive = true;
       const jobId = jobIdOf(active);
       if (jobId !== undefined) {
         connectJobEvents(jobId);
@@ -1348,6 +1535,13 @@ function updateDownloadLinks(exportId, detail) {
   jsonLink.classList.toggle('hidden', detail.hasJson !== true);
 }
 
+function updateIncrementalButtonState() {
+  const canUpdate = state.selectedExportId !== undefined
+    && state.bundle?.channel?.id !== undefined
+    && !state.jobActive;
+  elements.updateExportButton.disabled = !canUpdate;
+}
+
 function renderViewer() {
   const detail = state.selectedExportDetail;
   const bundle = state.bundle;
@@ -1367,6 +1561,7 @@ function renderViewer() {
   renderAuthorOptions(bundle);
   renderThreadOptions(bundle);
   updateDownloadLinks(state.selectedExportId, detail);
+  updateIncrementalButtonState();
   renderMessages();
 }
 
@@ -1385,6 +1580,42 @@ async function openExport(exportId) {
     renderViewer();
   } catch (error) {
     elements.viewerEmptyState.querySelector('p').textContent = error instanceof Error ? error.message : 'Không tải được export';
+  }
+}
+
+async function updateCurrentExport() {
+  const exportId = state.selectedExportId;
+  if (exportId === undefined || state.bundle === undefined) {
+    return;
+  }
+  const payload = buildIncrementalUpdatePayload(exportId, state.bundle);
+  if (payload === undefined) {
+    setMessage(elements.viewerActionMessage, 'Không xác định được channel hoặc mốc tin nhắn để cập nhật.', 'error');
+    return;
+  }
+  state.jobActive = true;
+  elements.updateExportButton.disabled = true;
+  updateSelectionSummary();
+  try {
+    const data = await apiJson('/api/crawl', {
+      method: 'POST',
+      body: payload,
+    });
+    state.currentJob = data.job;
+    const jobId = jobIdOf(data.job);
+    if (jobId === undefined) {
+      throw new Error('Server không trả về jobId hợp lệ.');
+    }
+    setMessage(elements.viewerActionMessage, 'Đang cập nhật export bằng crawl job mới.', 'success');
+    setMessage(elements.crawlFormMessage, `Đang cập nhật export ${exportId}.`, 'success');
+    setMode('crawl');
+    connectJobEvents(jobId);
+  } catch (error) {
+    state.jobActive = false;
+    setMessage(elements.viewerActionMessage, error instanceof Error ? error.message : 'Không khởi tạo được cập nhật.', 'error');
+  } finally {
+    updateSelectionSummary();
+    updateIncrementalButtonState();
   }
 }
 
@@ -1476,6 +1707,15 @@ function bindEvents() {
   elements.outputNameInput.addEventListener('input', () => {
     state.outputNameTouched = elements.outputNameInput.value.trim() !== '';
   });
+  for (const input of [elements.rangeFromInput, elements.rangeToInput]) {
+    input.addEventListener('input', handleRangeInputChange);
+    input.addEventListener('change', handleRangeInputChange);
+  }
+  elements.rangeThisMonthButton.addEventListener('click', () => applyMonthRange(0));
+  elements.rangePreviousMonthButton.addEventListener('click', () => applyMonthRange(-1));
+  elements.rangeShiftBackwardButton.addEventListener('click', () => shiftVisibleRange(-1));
+  elements.rangeShiftForwardButton.addEventListener('click', () => shiftVisibleRange(1));
+  elements.rangeLast90Button.addEventListener('click', applyLast90Days);
   elements.afterDateInput.addEventListener('change', () => syncDatetimeInput(elements.afterDateInput, elements.afterInput));
   elements.beforeDateInput.addEventListener('change', () => syncDatetimeInput(elements.beforeDateInput, elements.beforeInput));
   for (const input of [elements.limitInput, elements.afterInput, elements.beforeInput]) {
@@ -1512,6 +1752,9 @@ function bindEvents() {
   elements.threadSelect.addEventListener('change', () => {
     state.activeThreadId = elements.threadSelect.value;
     renderMessages();
+  });
+  elements.updateExportButton.addEventListener('click', () => {
+    void updateCurrentExport();
   });
   elements.copyFullMarkdownButton.addEventListener('click', () => {
     void copyFullMarkdown();

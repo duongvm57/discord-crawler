@@ -6,15 +6,20 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   buildFilteredMarkdown,
+  buildIncrementalUpdatePayload,
   buildMediaUrl,
   buildSelectionSummary,
   extractMediaFilename,
   filterMessages,
   filterSelectableChannels,
+  formatRangeSuffix,
   formatTimestamp,
   isSafeHttpUrl,
+  monthDateRange,
   parseMessageSegments,
   resolveCrawlPreset,
+  resolveDateRangeBounds,
+  shiftDateRangeByMonth,
   suggestOutputName,
 } from '../../src/ui/public/viewer-helpers.js';
 import type { HelperChannel, HelperMessage, HelperThread } from '../../src/ui/public/viewer-helpers.js';
@@ -228,6 +233,147 @@ test('resolveCrawlPreset map preset nhanh sang payload crawl xác định', () =
   assert.equal(resolveCrawlPreset('unknown', nowMs), undefined);
 });
 
+test('resolveDateRangeBounds tính biên strict chính xác để không rơi tin ở biên ngày', () => {
+  const startMs = new Date(2026, 9, 10, 0, 0, 0, 0).getTime();
+  const endMs = new Date(2026, 9, 21, 0, 0, 0, 0).getTime();
+  assert.deepEqual(resolveDateRangeBounds('2026-10-10', '2026-10-20'), {
+    invalid: false,
+    after: new Date(startMs - 1).toISOString(),
+    before: new Date(endMs).toISOString(),
+  });
+  assert.deepEqual(resolveDateRangeBounds('2026-10-10', ''), {
+    invalid: false,
+    after: new Date(startMs - 1).toISOString(),
+  });
+  assert.deepEqual(resolveDateRangeBounds('', '2026-10-20'), {
+    invalid: false,
+    before: new Date(endMs).toISOString(),
+  });
+});
+
+test('resolveDateRangeBounds báo lỗi rõ khi thiếu ngày, sai định dạng hoặc đảo khoảng', () => {
+  assert.deepEqual(resolveDateRangeBounds('', ''), {
+    invalid: true,
+    error: 'Chọn ít nhất Từ ngày hoặc Đến ngày.',
+  });
+  assert.deepEqual(resolveDateRangeBounds('2026-10-20', '2026-10-10'), {
+    invalid: true,
+    error: 'Từ ngày không được lớn hơn Đến ngày.',
+  });
+  assert.deepEqual(resolveDateRangeBounds('2026-02-30', ''), {
+    invalid: true,
+    error: 'Ngày không hợp lệ, dùng định dạng YYYY-MM-DD.',
+  });
+});
+
+test('resolveDateRangeBounds chặn ngày trước Discord epoch nhưng giữ 2015-01-01 hợp lệ', () => {
+  assert.deepEqual(resolveDateRangeBounds('2014-01-01', '2014-01-31'), {
+    invalid: true,
+    error: 'Ngày phải từ 2015-01-01 trở đi (mốc Discord epoch).',
+  });
+  assert.deepEqual(resolveDateRangeBounds('2014-12-31', ''), {
+    invalid: true,
+    error: 'Ngày phải từ 2015-01-01 trở đi (mốc Discord epoch).',
+  });
+  const valid = resolveDateRangeBounds('2015-01-01', '2015-01-31');
+  if (valid.invalid) {
+    assert.fail('2015-01-01 phải là ngày hợp lệ');
+  }
+  const discordEpochMs = Date.parse('2015-01-01T00:00:00.000Z');
+  assert.equal(Date.parse(valid.after ?? '') >= discordEpochMs, true);
+  assert.equal(Date.parse(valid.before ?? '') >= discordEpochMs, true);
+});
+
+test('monthDateRange xử lý đúng tháng nhuận, không nhuận và tháng 31 ngày', () => {
+  assert.deepEqual(monthDateRange(2024, 2), { from: '2024-02-01', to: '2024-02-29' });
+  assert.deepEqual(monthDateRange(2025, 2), { from: '2025-02-01', to: '2025-02-28' });
+  assert.deepEqual(monthDateRange(2026, 1), { from: '2026-01-01', to: '2026-01-31' });
+  assert.equal(monthDateRange(2026, 13), undefined);
+});
+
+test('shiftDateRangeByMonth dịch tháng tròn, clamp ngày cuối tháng và qua ranh giới năm', () => {
+  assert.deepEqual(shiftDateRangeByMonth('2026-10-01', '2026-10-31', -1), {
+    from: '2026-09-01',
+    to: '2026-09-30',
+  });
+  assert.deepEqual(shiftDateRangeByMonth('2026-10-01', '2026-10-31', -2), {
+    from: '2026-08-01',
+    to: '2026-08-31',
+  });
+  assert.deepEqual(shiftDateRangeByMonth('2026-01-01', '2026-01-31', -1), {
+    from: '2025-12-01',
+    to: '2025-12-31',
+  });
+  assert.deepEqual(shiftDateRangeByMonth('2024-01-31', '2024-01-31', 1), {
+    from: '2024-02-29',
+    to: '2024-02-29',
+  });
+  assert.deepEqual(shiftDateRangeByMonth('2025-01-31', '2025-01-31', 1), {
+    from: '2025-02-28',
+    to: '2025-02-28',
+  });
+});
+
+test('formatRangeSuffix nhận diện trọn tháng và các khoảng mở hoặc tùy ý', () => {
+  assert.equal(formatRangeSuffix('2026-10-01', '2026-10-31'), '2026-10');
+  assert.equal(formatRangeSuffix('2024-02-01', '2024-02-29'), '2024-02');
+  assert.equal(formatRangeSuffix('2026-10-05', '2026-11-02'), '2026-10-05_2026-11-02');
+  assert.equal(formatRangeSuffix('2026-10-05', ''), 'from-2026-10-05');
+  assert.equal(formatRangeSuffix('', '2026-11-02'), 'until-2026-11-02');
+  assert.equal(formatRangeSuffix('', ''), '');
+});
+
+function incrementalBundle(messages: Array<Pick<HelperMessage, 'timestamp'>>) {
+  return {
+    guild: { id: 'guild-1', name: 'Cú Đêm AI' },
+    channel: { id: 'channel-1', name: 'ai-luoi-chat' },
+    messages,
+  };
+}
+
+test('buildIncrementalUpdatePayload nhận diện export trọn tháng và dùng đúng biên tháng đó', () => {
+  const bounds = resolveDateRangeBounds('2026-10-01', '2026-10-31');
+  if (bounds.invalid) {
+    assert.fail('bounds tháng hợp lệ không được báo invalid');
+  }
+  assert.deepEqual(buildIncrementalUpdatePayload('ai-luoi-chat-tong-2026-10', incrementalBundle([])), {
+    channel: 'channel-1',
+    resume: true,
+    outputName: 'ai-luoi-chat-tong-2026-10',
+    guild: 'guild-1',
+    after: bounds.after,
+    before: bounds.before,
+  });
+});
+
+test('buildIncrementalUpdatePayload nhận diện export theo khoảng ngày tùy ý', () => {
+  const bounds = resolveDateRangeBounds('2026-10-05', '2026-11-02');
+  if (bounds.invalid) {
+    assert.fail('bounds khoảng hợp lệ không được báo invalid');
+  }
+  assert.deepEqual(buildIncrementalUpdatePayload('ai-luoi-chat-tong-2026-10-05_2026-11-02', incrementalBundle([])), {
+    channel: 'channel-1',
+    resume: true,
+    outputName: 'ai-luoi-chat-tong-2026-10-05_2026-11-02',
+    guild: 'guild-1',
+    after: bounds.after,
+    before: bounds.before,
+  });
+});
+
+test('buildIncrementalUpdatePayload fallback sau mốc tin đầu export thường và resume cùng outputName', () => {
+  const timestamp = '2025-01-02T03:04:05.000Z';
+  assert.deepEqual(buildIncrementalUpdatePayload('ai-luoi-chat-tong', incrementalBundle([{ timestamp }])), {
+    channel: 'channel-1',
+    resume: true,
+    outputName: 'ai-luoi-chat-tong',
+    guild: 'guild-1',
+    after: new Date(Date.parse(timestamp) - 1).toISOString(),
+  });
+  assert.equal(buildIncrementalUpdatePayload('ai-luoi-chat-tong', incrementalBundle([])), undefined);
+  assert.equal(buildIncrementalUpdatePayload('ai-luoi-chat-tong', { messages: [{ timestamp }] }), undefined);
+});
+
 test('filterSelectableChannels bỏ category, giữ channel/thread và lọc theo tên hoặc id', () => {
   const channels: HelperChannel[] = [
     { id: '100', name: 'general', type: 0 },
@@ -317,9 +463,12 @@ test('frontend giữ craft floor: SVG helper, không Unicode icon, không border
   assert.match(appSource, /document\.createElementNS\(SVG_NS, 'svg'\)/u);
   assert.match(appSource, /stroke-width', '1\.75'/u);
   for (const source of [html, appSource]) {
-    assert.doesNotMatch(source, /[↻↩×✓]/u);
+    assert.doesNotMatch(source, /[↻↩×✓◀▶]/u);
   }
+  assert.match(appSource, /'chevron-left'/u);
+  assert.match(appSource, /'arrow-right'/u);
   assert.doesNotMatch(css, /border-left\s*:/u);
+  assert.doesNotMatch(css, /border-right\s*:/u);
   assert.doesNotMatch(css, /box-shadow:[^;]*0\s+0\s+0/u);
   assert.match(css, /::selection/u);
   assert.match(css, /caret-color/u);
@@ -337,7 +486,26 @@ test('crawl workspace dùng progressive disclosure và progress banner hidden kh
   assert.match(html, /id="guildList" class="picker-list"/u);
   assert.match(html, /id="channelList" class="picker-list"/u);
   assert.match(html, /data-preset="200">200 tin/u);
+  assert.match(html, /data-preset="range">Từ – Đến/u);
+  assert.match(html, /id="dateRangePanel" class="date-range-panel hidden"/u);
+  assert.match(html, /id="rangeFromInput" type="date" min="2015-01-01"/u);
+  assert.match(html, /id="rangeToInput" type="date" min="2015-01-01"/u);
+  assert.match(html, /aria-label="Lùi 1 tháng"/u);
+  assert.match(html, /aria-label="Tiến 1 tháng"/u);
+  assert.match(html, /data-icon="chevron-left"/u);
+  assert.match(html, /data-icon="chevron-right"/u);
+  assert.match(html, /data-icon="arrow-right"/u);
+  assert.match(html, />90 ngày</u);
   assert.match(html, /data-media="images">Chỉ ảnh/u);
+});
+
+test('viewer có nút cập nhật tin mới bằng SVG refresh và trạng thái disabled ban đầu', () => {
+  const html = readFileSync(path.join(projectRoot, 'src/ui/public/index.html'), 'utf8');
+  const appSource = readFileSync(path.join(projectRoot, 'src/ui/public/app.js'), 'utf8');
+  assert.match(html, /id="updateExportButton" class="button button-secondary button-compact" type="button" disabled data-icon="refresh"/u);
+  assert.match(html, /Cập nhật tin mới/u);
+  assert.match(appSource, /buildIncrementalUpdatePayload\(exportId, state\.bundle\)/u);
+  assert.match(appSource, /setMode\('crawl'\)/u);
 });
 
 test('index.html có CSP self-only và nạp đúng static assets', () => {
