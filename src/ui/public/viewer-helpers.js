@@ -250,6 +250,86 @@ function compareMessages(left, right) {
   return byTime === 0 ? asText(left.id).localeCompare(asText(right.id)) : byTime;
 }
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function resolveCrawlPreset(presetId, nowMs = Date.now()) {
+  const timestamp = Number.isFinite(nowMs) ? Number(nowMs) : Date.now();
+  if (presetId === '50') {
+    return { id: '50', label: '50 tin', values: { limit: 50 } };
+  }
+  if (presetId === '200') {
+    return { id: '200', label: '200 tin', values: { limit: 200 } };
+  }
+  if (presetId === '7d') {
+    return { id: '7d', label: '7 ngày', values: { after: new Date(timestamp - 7 * DAY_MS).toISOString() } };
+  }
+  if (presetId === '30d') {
+    return { id: '30d', label: '30 ngày', values: { after: new Date(timestamp - 30 * DAY_MS).toISOString() } };
+  }
+  if (presetId === 'all') {
+    return { id: 'all', label: 'Toàn bộ', values: {} };
+  }
+  return undefined;
+}
+
+function selectableChannelMatches(entry, query) {
+  if (query === '') {
+    return true;
+  }
+  return asText(entry.name).toLocaleLowerCase().includes(query) || asText(entry.id).includes(query);
+}
+
+export function filterSelectableChannels(channels = [], threads = [], query = '') {
+  const normalizedQuery = asText(query).trim().toLocaleLowerCase();
+  const selectable = [];
+  for (const channel of Array.isArray(channels) ? channels : []) {
+    if (channel?.id === undefined || channel?.name === undefined || channel.type === 4) {
+      continue;
+    }
+    selectable.push({ ...channel, kind: 'channel' });
+  }
+  for (const thread of Array.isArray(threads) ? threads : []) {
+    if (thread?.id === undefined || thread?.name === undefined) {
+      continue;
+    }
+    selectable.push({ ...thread, kind: 'thread' });
+  }
+  return selectable
+    .filter((entry) => selectableChannelMatches(entry, normalizedQuery))
+    .sort((left, right) => {
+      const threadOrder = Number(left.kind === 'thread') - Number(right.kind === 'thread');
+      return threadOrder !== 0 ? threadOrder : left.name.localeCompare(right.name, 'vi');
+    });
+}
+
+export function buildSelectionSummary(selection = {}) {
+  const channelName = asText(selection.channelName).trim().replace(/^#/u, '');
+  const channelId = asText(selection.channelId).trim();
+  if (channelName === '' && channelId === '') {
+    return selection.sourceType === 'dm'
+      ? 'Chọn một DM để bắt đầu crawl.'
+      : 'Chọn server và channel để bắt đầu crawl.';
+  }
+  const sourceType = selection.sourceType === 'dm' ? 'dm' : 'guild';
+  const sourceName = sourceType === 'dm' ? 'DM' : asText(selection.guildName).trim() || 'Server';
+  const targetName = channelName !== '' ? channelName : channelId;
+  const target = sourceType === 'dm' ? targetName : `#${targetName}`;
+  const parts = [`${sourceName} / ${target}`];
+  const scopeLabel = asText(selection.scopeLabel).trim();
+  if (scopeLabel !== '') {
+    parts.push(scopeLabel);
+  }
+  const mediaLabel = asText(selection.mediaLabel).trim();
+  if (mediaLabel !== '') {
+    parts.push(mediaLabel);
+  }
+  parts.push(selection.includeThreads === false ? 'Không threads' : 'Có threads');
+  if (selection.resume === true) {
+    parts.push('Chạy tiếp');
+  }
+  return parts.join(' · ');
+}
+
 export function buildFilteredMarkdown(context = {}, messages = []) {
   const orderedMessages = [...(Array.isArray(messages) ? messages : [])].sort(compareMessages);
   const lines = ['# Discord Conversation Export — phần đang lọc', ''];
@@ -275,11 +355,11 @@ export function buildFilteredMarkdown(context = {}, messages = []) {
     lines.push(`### **${markdownInline(author.displayName ?? 'unknown')}** (@${markdownInline(author.username ?? 'unknown')}) · ${formatTimestamp(message.timestamp)} · [#${markdownInline(message.id ?? '')}]`);
     if (message.replyTo !== undefined) {
       if (message.replyTo.available === false) {
-        lines.push(`> ↩ Replying to ([#${markdownInline(message.replyTo.messageId ?? '')}]): [tin nhắn gốc đã bị xóa / không khả dụng]`);
+        lines.push(`> Replying to ([#${markdownInline(message.replyTo.messageId ?? '')}]): [tin nhắn gốc đã bị xóa / không khả dụng]`);
       } else {
         const targetName = markdownInline(message.replyTo.authorName ?? 'unknown');
         const excerpt = markdownInline(message.replyTo.excerpt ?? '');
-        lines.push(`> ↩ Replying to **${targetName}** ([#${markdownInline(message.replyTo.messageId ?? '')}]): "${excerpt}"`);
+        lines.push(`> Replying to **${targetName}** ([#${markdownInline(message.replyTo.messageId ?? '')}]): "${excerpt}"`);
       }
     }
     if (asText(message.content).trim() !== '') {

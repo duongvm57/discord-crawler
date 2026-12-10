@@ -81,3 +81,48 @@ export function buildFilteredMarkdown(context: MarkdownContext, messages: readon
 export function formatTimestamp(isoString: unknown): string;
 export function suggestOutputName(channelName: unknown): string;
 export function parseMessageSegments(content: unknown): MessageSegment[];
+
+export interface CrawlPresetResolution {
+  id: '50' | '200' | '7d' | '30d' | 'all';
+  label: string;
+  values: {
+    limit?: number;
+    after?: string;
+  };
+}
+
+export interface HelperChannel {
+  id: string;
+  guildId?: string;
+  name: string;
+  type: number;
+  parentId?: string | null;
+  topic?: string | null;
+}
+
+export interface HelperThread extends HelperChannel {
+  parentId: string;
+  ownerId?: string;
+  messageCount?: number;
+  archived?: boolean;
+  archiveTimestamp?: string;
+}
+
+export interface SelectableChannel extends HelperChannel {
+  kind: 'channel' | 'thread';
+}
+
+export interface SelectionSummaryInput {
+  sourceType?: 'guild' | 'dm';
+  guildName?: string;
+  channelName?: string;
+  channelId?: string;
+  scopeLabel?: string;
+  mediaLabel?: string;
+  includeThreads?: boolean;
+  resume?: boolean;
+}
+
+export function resolveCrawlPreset(presetId: unknown, nowMs?: number): CrawlPresetResolution | undefined;
+export function filterSelectableChannels(channels: readonly HelperChannel[], threads: readonly HelperThread[], query?: unknown): SelectableChannel[];
+export function buildSelectionSummary(selection?: SelectionSummaryInput): string;
