@@ -230,6 +230,28 @@ Báo cáo tuần này ở ảnh dưới.
 Đã xem, phần chi phí rõ rồi.
 ```
 
+## Xử lý rate limit
+
+### Discord REST API (`src/core/discord-api.ts`)
+
+- **Phân trang tuần tự.** Các yêu cầu lấy tin nhắn (tối đa `100` tin mỗi batch) và lấy threads chạy tuần tự theo từng trang, không mở nhiều kết nối song song lên cùng một endpoint REST.
+- **HTTP `429 Too Many Requests`.** Client đọc `retry_after` trong JSON body (quy đổi giây sang ms) hoặc header `Retry-After` (mặc định `500ms` nếu thiếu), chờ đúng khoảng thời gian Discord yêu cầu rồi thử lại tối đa `3` lần. Nếu vẫn vượt giới hạn, client dừng lại và ném `DiscordApiError` (`API_RATE_LIMITED`) thay vì tiếp tục gửi request.
+- **HTTP `500-599`.** Client thử lại tối đa `3` lần với exponential backoff bắt đầu từ `500ms`, trần `5000ms`.
+- **HTTP `401` / `403`.** Dừng ngay không retry. Riêng `403` khi liệt kê archived threads của guild được bỏ qua an toàn để không làm hỏng phiên crawl.
+- **Bảo toàn tiến độ.** Checkpoint `.checkpoint.json` được ghi atomic sau mỗi batch và mỗi thread. Nếu phiên crawl dừng vì `API_RATE_LIMITED`, bạn có thể chờ một lúc rồi chạy lại cùng lệnh kèm `--resume` để tiếp tục từ điểm dừng.
+
+### Media CDN (`src/media/downloader.ts`)
+
+- **Giới hạn luồng song song.** Bộ tải media giới hạn concurrency qua `p-limit`, mặc định `4` tệp cùng lúc (chỉnh được bằng `--media-concurrency <n>`).
+- **Timeout và retry.** Mỗi lần tải có timeout `30000ms` (`AbortController`). Khi gặp `429` (đọc header `Retry-After`), `5xx` hoặc timeout, downloader thử lại tối đa `2` lần với backoff từ `100ms`. Các lỗi `404` không retry; tệp lỗi được ghi nhận `status: "failed"` và không làm gián đoạn các tệp khác.
+
+### Khuyến nghị khi crawl channel lớn
+
+- Giới hạn phạm vi bằng `--after`, `--before` hoặc `--limit` thay vì quét toàn bộ lịch sử nhiều năm trong một lần.
+- Thêm `--no-threads` khi không cần nội dung trong threads để giảm đáng kể số request trên các channel đông người.
+- Dùng `--resume` cho những lần cập nhật sau để chỉ lấy tin mới và tái sử dụng tệp ảnh đã tải sẵn trong `<out>/media/`.
+- Giảm `--media-concurrency` xuống `2` nếu tải nhiều tệp trên đường truyền yếu hoặc gặp `429` từ CDN.
+
 ## Nguyên tắc bảo mật
 
 - Header `Authorization`, `Cookie` và mọi `X-*` chỉ nằm trong private in-memory fields của CDP client và bị xóa khỏi bộ nhớ khi gọi `close()`.
