@@ -320,7 +320,7 @@ src/
     └── index.ts                  # CLI commands (doctor, guilds, channels, crawl, ui)
 ```
 
-Chạy kiểm tra kiểu và toàn bộ `186` unit tests (chạy hoàn toàn offline, không cần Discord thật):
+Chạy kiểm tra kiểu và toàn bộ `191` unit tests (chạy hoàn toàn offline, không cần Discord thật):
 
 ```bash
 npm run typecheck
@@ -330,4 +330,5 @@ npm test
 ## Tài liệu liên quan
 
 - [ARCHITECTURE.md](ARCHITECTURE.md) trình bày thiết kế hệ thống, contract TypeScript, đặc tả CLI và tiêu chí chia slice.
+- [PRODUCT.md](PRODUCT.md) và [DESIGN.md](DESIGN.md) mô tả ngữ cảnh sản phẩm và hệ thống thiết kế cho Local Web UI (theo chuẩn `impeccable`).
 - [AGENTS.md](AGENTS.md) mô tả quy trình phát triển và điều phối agent theo `poteto-mode`.

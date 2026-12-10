@@ -232,9 +232,11 @@ async function apiJson(path, options = {}) {
     }
   }
   if (!response.ok) {
-    const serverMessage = typeof data.error === 'string'
-      ? data.error
-      : typeof data.message === 'string' ? data.message : `HTTP ${response.status}`;
+    const serverMessage = typeof data.error?.message === 'string'
+      ? data.error.message
+      : typeof data.error === 'string'
+        ? data.error
+        : typeof data.message === 'string' ? data.message : `HTTP ${response.status}`;
     throw new Error(serverMessage);
   }
   return data;
