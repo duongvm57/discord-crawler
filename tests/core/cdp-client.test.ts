@@ -4,6 +4,7 @@ import { inspect } from 'node:util';
 import { AuthCaptureError, DiscordApiError } from '../../src/shared/errors.ts';
 import {
   connectDiscordCdp,
+  DiscordCdpConnection,
   normalizeWebSocketUrl,
   parseDefaultRouteGateways,
   parseProcNetRouteGateways,
@@ -114,6 +115,21 @@ function capturedAuthHeaders(): Record<string, string> {
     'X-Super-Properties': 'x-secret-value',
     'X-Discord-Locale': 'en-US',
   };
+}
+
+async function delay(ms: number): Promise<void> {
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
+function createDirectConnection(session: FakeCdpSession): DiscordCdpConnection {
+  return new DiscordCdpConnection({
+    session,
+    host: '127.0.0.1',
+    port: 41829,
+    target: discordTarget(),
+  });
 }
 
 function installCaptureOnPassiveSignal(session: FakeCdpSession, headers: Record<string, string> = capturedAuthHeaders()): void {
@@ -268,6 +284,73 @@ test('connectDiscordCdp enable Network, capture auth trong RAM và executeApi qu
   assert.equal(fetchCall?.expression.includes('/api/v9/users/@me'), true);
   assert.equal(fetchCall?.expression.includes('method: "GET"'), true);
   await connection.close();
+});
+
+test('passive signal dispatch blur trước focus rồi visibilitychange', async () => {
+  const session = new FakeCdpSession();
+  const { connection } = await connectWithCapturedAuth(session);
+
+  const signalCall = session.evaluateCalls.find((call) => call.expression.includes('dispatchEvent'));
+  assert.notEqual(signalCall, undefined);
+  const expression = signalCall?.expression ?? '';
+  const blurIndex = expression.indexOf("new Event('blur')");
+  const focusIndex = expression.indexOf("new Event('focus')");
+  const visibilityIndex = expression.indexOf("new Event('visibilitychange')");
+  assert.notEqual(blurIndex, -1);
+  assert.notEqual(focusIndex, -1);
+  assert.notEqual(visibilityIndex, -1);
+  assert.equal(blurIndex < focusIndex, true);
+  assert.equal(focusIndex < visibilityIndex, true);
+  await connection.close();
+});
+
+test('passive signal pulse lặp lại cho tới khi capture Authorization rồi dừng', async () => {
+  const session = new FakeCdpSession();
+  let passivePulseCount = 0;
+  session.evaluateHandler = async (params) => {
+    if (params.expression.includes('dispatchEvent')) {
+      passivePulseCount += 1;
+      if (passivePulseCount === 2) {
+        session.emitRequest('https://discord.com/api/v9/science', capturedAuthHeaders());
+      }
+    }
+    return { result: { type: 'boolean', value: true } };
+  };
+  const connection = createDirectConnection(session);
+
+  await connection.initialize(200, 10);
+
+  assert.equal(connection.authCaptured, true);
+  assert.equal(passivePulseCount, 2);
+  await delay(30);
+  assert.equal(passivePulseCount, 2);
+  await connection.close();
+});
+
+test('close dừng vòng passive signal pulse khi chưa capture auth', async () => {
+  const session = new FakeCdpSession();
+  let passivePulseCount = 0;
+  session.evaluateHandler = async (params) => {
+    if (params.expression.includes('dispatchEvent')) {
+      passivePulseCount += 1;
+    }
+    return { result: { type: 'boolean', value: true } };
+  };
+  const connection = createDirectConnection(session);
+  const initializationPromise = connection.initialize(80, 10);
+
+  for (let attempt = 0; attempt < 60 && passivePulseCount < 2; attempt += 1) {
+    await delay(1);
+  }
+  assert.equal(passivePulseCount >= 2, true);
+  await connection.close();
+  const pulsesAtClose = passivePulseCount;
+
+  const error = await initializationPromise.catch((caught: unknown) => caught);
+  assert.equal(error instanceof AuthCaptureError, true);
+  assert.equal((error as AuthCaptureError).code, 'AUTH_TIMEOUT');
+  await delay(25);
+  assert.equal(passivePulseCount, pulsesAtClose);
 });
 
 test('Network capture chỉ giữ Authorization và X-* từ Discord API URL', async () => {
