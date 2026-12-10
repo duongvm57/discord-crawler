@@ -286,7 +286,8 @@ test('frontend dùng đúng endpoint API trong architecture contract', () => {
   ]) {
     assert.equal(appSource.includes(endpoint), true, `thiếu endpoint ${endpoint}`);
   }
-  assert.equal(appSource.includes('/channels?threads=1'), true);
+  assert.equal(appSource.includes('/api/guilds/${encodePath(guildId)}/channels'), true);
+  assert.equal(appSource.includes('/channels?threads=1'), false);
   assert.equal(appSource.includes('/events'), true);
   assert.equal(appSource.includes('/cancel'), true);
   assert.equal(appSource.includes('/markdown?download=1'), true);
