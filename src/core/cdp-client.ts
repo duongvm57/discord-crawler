@@ -19,6 +19,7 @@ import {
 const DEFAULT_AUTH_TIMEOUT_MS = 30_000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_TCP_PROBE_TIMEOUT_MS = 1_000;
+const DEFAULT_PASSIVE_SIGNAL_INTERVAL_MS = 4_000;
 
 export interface CdpTargetDescriptor {
   id: string;
@@ -391,6 +392,8 @@ export class DiscordCdpConnection {
   readonly #unsubscribeNetworkListener: unknown;
   readonly #authCapturedPromise: Promise<void>;
   #authCapturedResolve: () => void = () => {};
+  #passiveSignalTimer: NodeJS.Timeout | undefined;
+  #passiveSignalInFlight = false;
   #closed = false;
 
   constructor(input: {
@@ -417,7 +420,7 @@ export class DiscordCdpConnection {
     return this.#authHeaders.authorization !== undefined;
   }
 
-  async initialize(authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS): Promise<void> {
+  async initialize(authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS, passiveSignalIntervalMs = DEFAULT_PASSIVE_SIGNAL_INTERVAL_MS): Promise<void> {
     let timeout: NodeJS.Timeout | undefined;
     const timeoutPromise = new Promise<never>((_resolve, reject) => {
       timeout = setTimeout(() => {
@@ -433,11 +436,13 @@ export class DiscordCdpConnection {
         return;
       }
 
-      const passiveSignalPromise = this.triggerPassiveDiscordSignal();
-      await Promise.race([
-        this.#authCapturedPromise,
-        passiveSignalPromise.then(() => this.#authCapturedPromise),
-      ]);
+      const initialPassiveSignalPromise = this.triggerPassiveDiscordSignal();
+      void initialPassiveSignalPromise.finally(() => {
+        if (!this.authCaptured && !this.#closed) {
+          this.#startPassiveSignalTimer(passiveSignalIntervalMs);
+        }
+      });
+      await this.#authCapturedPromise;
     })();
 
     try {
@@ -453,23 +458,48 @@ export class DiscordCdpConnection {
       await this.close().catch(() => undefined);
       throw failure;
     } finally {
+      this.#stopPassiveSignalTimer();
       if (timeout !== undefined) {
         clearTimeout(timeout);
       }
     }
   }
 
-  async triggerPassiveDiscordSignal(): Promise<void> {
-    if (this.#closed) {
+  #startPassiveSignalTimer(intervalMs: number): void {
+    this.#stopPassiveSignalTimer();
+    if (this.#closed || this.authCaptured) {
       return;
     }
+    this.#passiveSignalTimer = setInterval(() => {
+      if (this.#closed || this.authCaptured) {
+        this.#stopPassiveSignalTimer();
+        return;
+      }
+      void this.triggerPassiveDiscordSignal();
+    }, intervalMs);
+  }
+
+  #stopPassiveSignalTimer(): void {
+    if (this.#passiveSignalTimer !== undefined) {
+      clearInterval(this.#passiveSignalTimer);
+      this.#passiveSignalTimer = undefined;
+    }
+  }
+
+  async triggerPassiveDiscordSignal(): Promise<void> {
+    if (this.#closed || this.#passiveSignalInFlight) {
+      return;
+    }
+    this.#passiveSignalInFlight = true;
     try {
       await this.#session.Runtime.evaluate({
-        expression: "window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); true",
+        expression: "window.dispatchEvent(new Event('blur')); window.dispatchEvent(new Event('focus')); document.dispatchEvent(new Event('visibilitychange')); true",
         awaitPromise: false,
         returnByValue: true,
       });
     } catch {
+    } finally {
+      this.#passiveSignalInFlight = false;
     }
   }
 
@@ -533,6 +563,7 @@ export class DiscordCdpConnection {
       return;
     }
     this.#closed = true;
+    this.#stopPassiveSignalTimer();
     if (typeof this.#unsubscribeNetworkListener === 'function') {
       try {
         this.#unsubscribeNetworkListener();
