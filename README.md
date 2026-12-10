@@ -4,6 +4,24 @@ Công cụ CLI chỉ đọc (read-only) kết nối tới ứng dụng Discord D
 
 Phiên bản v1 giữ nguyên quan hệ reply ("ai reply ai"), threads, mentions đã resolve (`<@id>` thành `@displayName`, `<#id>` thành `#channel`), embeds và forwarded messages (`message_snapshots`). Công cụ cố ý bỏ qua `reactions` và không có bất kỳ thao tác ghi nào (`send`, `reply`, `react`, `edit`, `delete`).
 
+## Tại sao dùng CDP thay vì Discord Bot API
+
+Discord cung cấp Bot API chính thức, nhưng Bot API không giải quyết được nhu cầu đọc và tổng hợp hội thoại cá nhân trong các server cộng đồng.
+
+| Tiêu chí | Discord Bot API | Script HTTP gọi REST bằng raw user token | `discord-crawler` (CDP + in-page `window.fetch`) |
+| --- | --- | --- | --- |
+| Quyền cần có | Cần quyền `Manage Server` để mời bot vào server | Không cần quyền admin | Không cần quyền admin |
+| Đọc server cộng đồng (chỉ là thành viên) | Không đọc được nếu admin không cài bot | Có | Có |
+| Đọc kênh DM cá nhân | Không đọc được DM của người dùng | Có | Có |
+| Lưu trữ token trên ổ đĩa | Lưu bot token trong `.env` | Thường phải copy/lưu user token hoặc tự giải mã `safeStorage` | Không lưu token ra đĩa, chỉ giữ trong RAM suốt phiên chạy |
+| TLS fingerprint và header `X-*` | Chuẩn Bot API | Dễ lệch TLS/JA3 và `X-Super-Properties` so với client thật | Đi qua chính Electron renderer của Discord Desktop đang chạy |
+
+1. **Giới hạn của Discord Bot API.** Bot chỉ đọc được tin nhắn ở những server mà admin đồng ý cài bot và ứng dụng bot được bật `MESSAGE CONTENT` intent. Khi bạn chỉ là thành viên bình thường trong một server cộng đồng hoặc muốn xuất lịch sử DM cá nhân, Bot API không dùng được.
+2. **Hạn chế khi gọi REST bằng raw user token từ bên ngoài.** Trên Discord Desktop Windows, token lưu trên đĩa được mã hóa qua Electron `safeStorage`. Việc tự trích xuất token để lưu ra file cấu hình làm tăng rủi ro rò rỉ, đồng thời gọi API từ HTTP client bên ngoài có TLS fingerprint và bộ header `X-*` khác ứng dụng thật.
+3. **Lý do chọn CDP kèm `window.fetch()` trong trang Discord.** Công cụ gắn vào phiên Discord Desktop người dùng đã đăng nhập sẵn, bắt `Authorization` và các header `X-*` trong RAM qua `Network.requestWillBeSent`, rồi gọi `GET /api/v9/...` trực tiếp bằng `window.fetch()` bên trong Electron renderer. Cách này đọc được đúng những gì tài khoản của bạn nhìn thấy trên giao diện, không ghi token ra ổ đĩa và giữ nguyên hành vi mạng của ứng dụng thật.
+
+Lưu ý: công cụ thiết kế thuần chỉ đọc (read-only) và tuân thủ `429 Retry-After` cho nhu cầu sao lưu, tổng hợp cá nhân. Người dùng tự chịu trách nhiệm cân nhắc Điều khoản Dịch vụ của Discord khi dùng trên tài khoản của mình.
+
 ## Cơ chế hoạt động
 
 ```text
