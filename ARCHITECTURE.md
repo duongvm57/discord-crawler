@@ -1,6 +1,6 @@
 # Architecture and module contract for `discord-crawler`
 
-This document is the source of truth for the `discord-crawler` architecture, module contracts, and slice acceptance criteria. Lead maintains this file. Workers implement against the shared contract and do not change shared interfaces without Lead approval.
+This document is the source of truth for the `discord-crawler` architecture, module contracts, and slice acceptance criteria. Coordinator maintains this file. Workers implement against the shared contract and do not change shared interfaces without Coordinator approval.
 
 ---
 
@@ -41,15 +41,16 @@ Xây dựng công cụ CLI **read-only** để crawl và xuất dữ liệu hộ
 
 ```text
 discord-crawler/
-├── AGENTS.md                   # Lead sở hữu (poteto-mode workflow)
-├── ARCHITECTURE.md             # Lead sở hữu
-├── README.md                   # Lead sở hữu
+├── AGENTS.md                   # Quy trình poteto-mode + Paseo
+├── ARCHITECTURE.md             # Kiến trúc và contract chung
+├── README.md                   # Hướng dẫn cài đặt và tra cứu lệnh
 ├── package.json                # Slice 0 (Bootstrap)
 ├── tsconfig.json               # Slice 0 (Bootstrap)
 ├── src/
 │   ├── shared/                 # Slice 0 — contract types & error classes dùng chung
 │   │   ├── types.ts
-│   │   └── errors.ts
+│   │   ├── errors.ts
+│   │   └── index.ts
 │   ├── core/                   # Slice 1 — CDP, Network sniff, in-page fetch, Discord launcher
 │   │   ├── cdp-client.ts
 │   │   ├── discord-launcher.ts
@@ -58,13 +59,27 @@ discord-crawler/
 │   ├── crawl/                  # Slice 2 — crawl engine, pagination, threads, checkpoint
 │   │   ├── crawler.ts
 │   │   ├── normalizer.ts
-│   │   └── checkpoint.ts
+│   │   ├── checkpoint.ts
+│   │   ├── target.ts
+│   │   └── snowflake.ts
 │   ├── media/                  # Slice 2 — image/attachment downloader
 │   │   └── downloader.ts
 │   ├── export/                 # Slice 2 — Markdown & JSON exporters
 │   │   ├── markdown.ts
 │   │   └── json.ts
-│   └── cli/                    # Slice 2 — CLI entrypoint & commands
+│   ├── ui/                     # UI Slices A & B — Local Web UI server + zero-build SPA
+│   │   ├── server.ts
+│   │   ├── crawl-manager.ts
+│   │   ├── exports-store.ts
+│   │   ├── types.ts
+│   │   ├── index.ts
+│   │   └── public/
+│   │       ├── index.html
+│   │       ├── styles.css
+│   │       ├── app.js
+│   │       ├── viewer-helpers.js
+│   │       └── viewer-helpers.d.ts
+│   └── cli/                    # Slice 2 + UI Slice A — CLI entrypoint & commands
 │       └── index.ts
 └── tests/
     ├── shared/                 # Slice 0
@@ -72,7 +87,9 @@ discord-crawler/
     ├── crawl/                  # Slice 2
     ├── media/                  # Slice 2
     ├── export/                 # Slice 2
-    └── cli/                    # Slice 2
+    ├── cli/                    # Slice 2 + UI Slice A
+    ├── ui/                     # UI Slice A (backend HTTP/SSE/store/manager)
+    └── ui-frontend/            # UI Slice B (frontend pure helpers & security checks)
 ```
 
 *(Tên file chi tiết bên trong `src/core/`, `src/crawl/`, `src/media/`, `src/export/`, `src/cli/` mang tính gợi ý; Engineer toàn quyền tổ chức file nội bộ miễn nằm đúng thư mục được cấp và export đúng public contract.)*
@@ -380,7 +397,11 @@ discord-crawler crawl \
   [--after <iso-or-snowflake>] \
   [--before <iso-or-snowflake>] \
   [--resume] \
+  [--media-concurrency <n>] \
   [--cdp-host <host>] [--cdp-port 41829] [--restart-discord]
+
+# Mở Local Web UI (bảng điều khiển crawl realtime + trình xem hội thoại/ảnh)
+discord-crawler ui [--port 41830] [--out-root ./output] [--cdp-host <host>] [--cdp-port 41829] [--no-open]
 ```
 
 ### Định dạng Markdown đầu ra (tối ưu cho đọc & tổng hợp thông tin)
@@ -461,8 +482,8 @@ discord-crawler crawl \
   - `GET /api/crawl/jobs/:jobId/events` -> `text/event-stream` phát `event: progress` với payload `CrawlProgressEvent`:
     `{ jobId, status, phase, messageCount, threadCount, currentThreadName?, mediaDownloaded, mediaFailed, exportId?, message, error?, updatedAt }`.
 - **Exports viewer & Media**:
-  - `GET /api/exports` -> `{ outRoot: string, exports: ExportSummary[] }` (`ExportSummary`: `{ id, exportedAt, guild?, channel, messageCount, threadCount, mediaDownloaded, mediaFailed, hasMarkdown, hasJson, hasCheckpoint }`).
+  - `GET /api/exports` -> `{ outRoot: string, exports: ExportSummary[] }` (`ExportSummary`: `{ id, exportedAt, guild?, channel, messageCount, threadCount, mediaDownloaded, mediaFailed, hasMarkdown, hasJson, hasCheckpoint }`; hỗ trợ cả export markdown-only `format: "md"` với `hasMarkdown: true, hasJson: false`).
   - `GET /api/exports/:exportId` -> `{ id: string, bundle: CrawlExportBundle, hasMarkdown: boolean, hasJson: boolean }`.
   - `GET /api/exports/:exportId/markdown` -> `text/markdown; charset=utf-8` (`?download=1` gắn `Content-Disposition: attachment`).
-  - `GET /api/exports/:exportId/json` -> `application/json; charset=utf-8` (`?download=1` gắn `Content-Disposition: attachment`).
-  - `GET /api/exports/:exportId/media/:filename` -> phục vụ tệp trong `<outRoot>/<exportId>/media/` (chặn path traversal, nhận diện MIME theo extension và magic bytes cho PNG/JPEG/GIF/WEBP không đuôi; thêm `X-Content-Type-Options: nosniff` và `Content-Security-Policy: sandbox` với SVG/file không phải raster image).
+  - `GET /api/exports/:exportId/json` -> `application/json; charset=utf-8` (`?download=1` gắn `Content-Disposition: attachment`; trả `404` khi `hasJson === false`).
+  - `GET /api/exports/:exportId/media/:filename` -> phục vụ tệp trong `<outRoot>/<exportId>/media/` (chặn path traversal và symlink escape, nhận diện MIME theo extension và magic bytes chuẩn PNG 8 byte / JPEG / GIF87a-GIF89a 6 byte / WEBP cho file không đuôi; thêm `X-Content-Type-Options: nosniff` và `Content-Security-Policy: sandbox` với SVG/file không phải raster image).

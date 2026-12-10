@@ -1,6 +1,6 @@
 # discord-crawler
 
-Công cụ CLI chỉ đọc (read-only) kết nối tới ứng dụng Discord Desktop trên Windows qua Chrome DevTools Protocol (CDP), thu thập lịch sử hội thoại cùng đầy đủ ngữ cảnh, tải ảnh về máy ngay trong quá trình crawl, rồi xuất ra Markdown và JSON để đọc hoặc đưa vào LLM tổng hợp.
+Công cụ CLI kèm Local Web UI chỉ đọc (read-only) kết nối tới ứng dụng Discord Desktop trên Windows qua Chrome DevTools Protocol (CDP), thu thập lịch sử hội thoại cùng đầy đủ ngữ cảnh, tải ảnh về máy ngay trong quá trình crawl, xem lại trực tiếp trên trình duyệt và xuất ra Markdown cùng JSON để đọc hoặc đưa vào LLM tổng hợp.
 
 Phiên bản v1 giữ nguyên quan hệ reply ("ai reply ai"), threads, mentions đã resolve (`<@id>` thành `@displayName`, `<#id>` thành `#channel`), embeds và forwarded messages (`message_snapshots`). Công cụ cố ý bỏ qua `reactions` và không có bất kỳ thao tác ghi nào (`send`, `reply`, `react`, `edit`, `delete`).
 
@@ -25,7 +25,7 @@ Lưu ý: công cụ thiết kế thuần chỉ đọc (read-only) và tuân th�
 ## Cơ chế hoạt động
 
 ```text
-[CLI trên WSL2 hoặc Windows]
+[CLI hoặc Local Web UI (127.0.0.1:41830) trên WSL2 hoặc Windows]
         |
         | 1. CDP HTTP /json/list + WebSocket (mặc định cổng 41829)
         v
