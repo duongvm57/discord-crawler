@@ -87,6 +87,7 @@ test('CLI --help prints commands and exits successfully', async () => {
   assert.match(io.stdout(), /guilds/);
   assert.match(io.stdout(), /channels/);
   assert.match(io.stdout(), /crawl/);
+  assert.match(io.stdout(), /ui/);
   assert.equal(io.stderr(), '');
 });
 
@@ -290,4 +291,120 @@ test('CLI redacts sensitive error text and sets a failing exit code', async (t) 
   assert.equal(process.exitCode, 1);
   assert.equal(io.stderr().includes(token), false);
   assert.match(io.stderr(), /\[REDACTED\]/);
+});
+
+
+test('CLI ui parses options, starts injected server, prints URL, and opens browser best-effort', async () => {
+  const io = capture();
+  const seenOptions: unknown[] = [];
+  const openedUrls: string[] = [];
+  let closeCalls = 0;
+  const handle = {
+    host: '127.0.0.1',
+    port: 41831,
+    url: 'http://127.0.0.1:41831',
+    close: async () => {
+      closeCalls += 1;
+    },
+  };
+  const fixture = mockClient();
+
+  await runCli([
+    'node',
+    'discord-crawler',
+    'ui',
+    '--port',
+    '41831',
+    '--out-root',
+    'ui-output',
+    '--cdp-host',
+    '10.0.0.5',
+    '--cdp-port',
+    '41830',
+  ], {
+    stdout: io.writeStdout,
+    stderr: io.writeStderr,
+    createClient: async () => fixture.client,
+    startUiServer: async (options) => {
+      seenOptions.push(options);
+      return handle;
+    },
+    openBrowser: (url) => {
+      openedUrls.push(url);
+    },
+  });
+
+  assert.equal(process.exitCode, 0);
+  assert.equal(seenOptions.length, 1);
+  const options = seenOptions[0] as {
+    port?: number;
+    outRoot?: string;
+    cdpHost?: string;
+    cdpPort?: number;
+    createClient?: unknown;
+  };
+  assert.equal(options.port, 41831);
+  assert.equal(options.outRoot, 'ui-output');
+  assert.equal(options.cdpHost, '10.0.0.5');
+  assert.equal(options.cdpPort, 41830);
+  assert.equal(typeof options.createClient, 'function');
+  assert.match(io.stdout(), /Discord Crawler UI listening at http:\/\/127\.0\.0\.1:41831/);
+  assert.deepEqual(openedUrls, ['http://127.0.0.1:41831']);
+  assert.equal(io.stderr(), '');
+  await handle.close();
+  assert.equal(closeCalls, 1);
+});
+
+test('CLI ui honors --no-open and browser opener failures do not crash the server command', async () => {
+  const io = capture();
+  let openCalls = 0;
+  let closeCalls = 0;
+  const handle = {
+    host: '127.0.0.1',
+    port: 41832,
+    url: 'http://127.0.0.1:41832',
+    close: async () => {
+      closeCalls += 1;
+    },
+  };
+
+  await runCli(['node', 'discord-crawler', 'ui', '--port', '41832', '--no-open'], {
+    stdout: io.writeStdout,
+    stderr: io.writeStderr,
+    startUiServer: async () => handle,
+    openBrowser: () => {
+      openCalls += 1;
+    },
+  });
+
+  assert.equal(process.exitCode, 0);
+  assert.equal(openCalls, 0);
+  assert.match(io.stdout(), /http:\/\/127\.0\.0\.1:41832/);
+  await handle.close();
+  assert.equal(closeCalls, 1);
+
+  const secondIo = capture();
+  let secondCloseCalls = 0;
+  const secondHandle = {
+    host: '127.0.0.1',
+    port: 41833,
+    url: 'http://127.0.0.1:41833',
+    close: async () => {
+      secondCloseCalls += 1;
+    },
+  };
+  await runCli(['node', 'discord-crawler', 'ui', '--port', '41833'], {
+    stdout: secondIo.writeStdout,
+    stderr: secondIo.writeStderr,
+    startUiServer: async () => secondHandle,
+    openBrowser: async () => {
+      throw new Error('browser missing');
+    },
+  });
+
+  assert.equal(process.exitCode, 0);
+  assert.match(secondIo.stdout(), /http:\/\/127\.0\.0\.1:41833/);
+  assert.equal(secondIo.stderr(), '');
+  await secondHandle.close();
+  assert.equal(secondCloseCalls, 1);
 });
