@@ -10,138 +10,170 @@
 <body>
   <div class="app-shell">
     <header class="topbar">
-      <div class="brand-block">
-        <div class="brand-mark">DC</div>
-        <div>
-          <div class="brand-name">discord-crawler</div>
-          <div class="brand-subtitle">read-only workspace</div>
-        </div>
-        <span class="readonly-badge">READ-ONLY</span>
+      <div class="brand-lockup">
+        <span class="brand-name">discord-crawler</span>
+        <span class="readonly-badge">read-only</span>
       </div>
 
-      <div class="doctor-strip" aria-live="polite">
-        <span id="doctorDot" class="status-dot status-unknown"></span>
-        <div class="doctor-copy">
-          <span id="doctorStatusText">Đang kiểm tra CDP…</span>
-          <span id="doctorDetailText" class="muted-text">Chưa có dữ liệu</span>
-        </div>
-        <button id="doctorRefreshButton" class="button button-secondary" type="button">Kiểm tra lại</button>
-        <button id="doctorRestartButton" class="button button-danger-outline" type="button">Khởi động lại Discord (CDP)</button>
+      <div id="doctorPill" class="cdp-pill" aria-live="polite" title="Đang kiểm tra CDP">
+        <span id="doctorDot" class="status-dot status-unknown" aria-hidden="true"></span>
+        <span id="doctorStatusText" class="cdp-label">Đang kiểm tra CDP</span>
+        <span id="doctorTargetText" class="cdp-target"></span>
       </div>
 
-      <nav class="mode-switch" aria-label="Chế độ làm việc">
-        <button id="crawlModeButton" class="mode-button active" type="button" data-mode="crawl">Bảng điều khiển Crawl</button>
-        <button id="viewerModeButton" class="mode-button" type="button" data-mode="viewer">Trình xem hội thoại</button>
-      </nav>
+      <div class="topbar-actions">
+        <nav class="mode-switch" aria-label="Chế độ làm việc">
+          <button id="crawlModeButton" class="mode-button active" type="button" data-mode="crawl">Crawl</button>
+          <button id="viewerModeButton" class="mode-button" type="button" data-mode="viewer">Lịch sử</button>
+        </nav>
+        <button id="doctorRefreshButton" class="button button-secondary button-compact" type="button">Kiểm tra</button>
+        <button id="doctorRestartButton" class="button button-secondary button-compact" type="button">Restart Discord</button>
+      </div>
     </header>
 
     <div class="workspace-layout">
-      <aside class="sidebar">
-        <button id="newCrawlButton" class="button button-primary button-wide" type="button">+ Crawl mới</button>
+      <aside class="sidebar" aria-label="Danh sách export">
+        <button id="newCrawlButton" class="button button-primary button-wide" type="button" data-icon="plus"><span>Crawl mới</span></button>
         <div class="sidebar-heading">
-          <div>
-            <h2>Các bản đã crawl</h2>
+          <div class="sidebar-title-block">
+            <h2>Đã crawl</h2>
             <p id="exportsRootText" class="muted-text">Đang tải…</p>
           </div>
-          <button id="exportsRefreshButton" class="icon-button" type="button" title="Làm mới danh sách exports" aria-label="Làm mới danh sách exports">⟳</button>
+          <button id="exportsRefreshButton" class="icon-button" type="button" title="Làm mới danh sách exports" aria-label="Làm mới danh sách exports" data-icon="refresh"></button>
         </div>
         <div id="exportsList" class="exports-list" role="list"></div>
       </aside>
 
       <main class="main-workspace">
         <section id="crawlModePanel" class="mode-panel" aria-labelledby="crawlTitle">
-          <div class="panel-heading">
-            <div>
-              <h1 id="crawlTitle">Crawl Launcher</h1>
-              <p>Chọn nguồn Discord, cấu hình export và theo dõi tiến độ realtime.</p>
+          <div class="crawl-workspace">
+            <div class="workspace-title-row">
+              <div>
+                <h1 id="crawlTitle">Crawl hội thoại</h1>
+                <p>Chọn server và channel, sau đó bắt đầu crawl với cấu hình mặc định an toàn.</p>
+              </div>
+              <button id="refreshSourcesButton" class="button button-secondary button-compact" type="button" data-icon="refresh"><span>Làm mới</span></button>
             </div>
-          </div>
 
-          <div class="crawl-grid">
-            <form id="crawlForm" class="card crawl-form">
-              <fieldset class="source-picker">
-                <legend>Nguồn crawl</legend>
-                <label class="radio-card">
-                  <input type="radio" name="sourceType" value="guild" checked>
-                  <span>
-                    <strong>Server (Guild)</strong>
-                    <small>Kênh trong một server Discord</small>
-                  </span>
-                </label>
-                <label class="radio-card">
-                  <input type="radio" name="sourceType" value="dm">
-                  <span>
-                    <strong>DM</strong>
-                    <small>Tin nhắn trực tiếp hoặc group DM</small>
-                  </span>
-                </label>
-              </fieldset>
+            <form id="crawlForm" class="crawl-form">
+              <div class="source-switch-row">
+                <div class="segmented source-segmented" role="group" aria-label="Nguồn crawl">
+                  <button id="guildSourceButton" class="segment-button active" type="button" aria-pressed="true" data-source="guild">Server</button>
+                  <button id="dmSourceButton" class="segment-button" type="button" aria-pressed="false" data-source="dm">DM</button>
+                </div>
+              </div>
 
-              <div id="guildDiscovery" class="discovery-box">
-                <div class="section-row">
-                  <h2>Chọn server & channel</h2>
-                  <button id="loadGuildsButton" class="button button-secondary" type="button">Tải danh sách servers</button>
+              <div id="guildPicker" class="picker-shell">
+                <section class="picker-pane" aria-label="Chọn server">
+                  <div class="picker-toolbar">
+                    <label class="search-box" data-icon="search">
+                      <span class="visually-hidden">Tìm server</span>
+                      <input id="guildFilterInput" type="search" placeholder="Tìm server..." autocomplete="off">
+                    </label>
+                  </div>
+                  <div id="guildList" class="picker-list" role="listbox" aria-label="Server"></div>
+                </section>
+
+                <section class="picker-pane" aria-label="Chọn channel">
+                  <div class="picker-toolbar">
+                    <label class="search-box" data-icon="search">
+                      <span class="visually-hidden">Tìm channel</span>
+                      <input id="channelFilterInput" type="search" placeholder="Tìm channel..." autocomplete="off">
+                    </label>
+                  </div>
+                  <div id="channelList" class="picker-list" role="listbox" aria-label="Channel"></div>
+                </section>
+              </div>
+
+              <div id="dmPicker" class="picker-shell dm-picker hidden">
+                <section class="picker-pane" aria-label="Chọn DM">
+                  <div class="picker-toolbar">
+                    <label class="search-box" data-icon="search">
+                      <span class="visually-hidden">Tìm DM</span>
+                      <input id="dmFilterInput" type="search" placeholder="Tìm DM..." autocomplete="off">
+                    </label>
+                  </div>
+                  <div id="dmList" class="picker-list" role="listbox" aria-label="DM"></div>
+                </section>
+              </div>
+
+              <div class="quick-strip" aria-label="Cấu hình nhanh">
+                <div class="quick-group">
+                  <span class="quick-label">Phạm vi</span>
+                  <div id="scopePresetGroup" class="segmented segmented-small" role="group" aria-label="Phạm vi crawl">
+                    <button class="segment-button" type="button" data-preset="50">50 tin</button>
+                    <button class="segment-button active" type="button" data-preset="200">200 tin</button>
+                    <button class="segment-button" type="button" data-preset="7d">7 ngày</button>
+                    <button class="segment-button" type="button" data-preset="30d">30 ngày</button>
+                    <button class="segment-button" type="button" data-preset="all">Toàn bộ</button>
+                  </div>
                 </div>
-                <div class="form-grid two-columns">
-                  <label>
-                    <span>Lọc nhanh server</span>
-                    <input id="guildFilterInput" type="search" placeholder="Nhập tên server…" autocomplete="off">
-                  </label>
-                  <label>
-                    <span>Server</span>
-                    <select id="guildSelect">
-                      <option value="">Chưa tải danh sách</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>Lọc nhanh channel/thread</span>
-                    <input id="channelFilterInput" type="search" placeholder="Nhập tên channel…" autocomplete="off">
-                  </label>
-                  <label>
-                    <span>Channel</span>
-                    <select id="channelSelect">
-                      <option value="">Chọn server trước</option>
-                    </select>
-                  </label>
+                <div class="quick-group">
+                  <span class="quick-label">Media</span>
+                  <div id="mediaModeGroup" class="segmented segmented-small" role="group" aria-label="Chế độ media">
+                    <button class="segment-button active" type="button" data-media="images">Chỉ ảnh</button>
+                    <button class="segment-button" type="button" data-media="all">Mọi file</button>
+                    <button class="segment-button" type="button" data-media="none">Chỉ text</button>
+                  </div>
                 </div>
-                <div class="form-grid two-columns manual-targets">
-                  <label>
-                    <span>Guild ID hoặc tên (tùy chọn)</span>
-                    <input id="guildManualInput" type="text" placeholder="Để trống nếu crawl DM" autocomplete="off">
+                <div class="quick-toggles">
+                  <label class="checkbox-label">
+                    <input id="includeThreadsInput" type="checkbox" checked>
+                    <span>Bao gồm threads</span>
                   </label>
-                  <label>
-                    <span>Channel ID hoặc tên <b>*</b></span>
-                    <input id="channelManualInput" type="text" placeholder="general hoặc Snowflake ID" autocomplete="off">
+                  <label class="checkbox-label">
+                    <input id="resumeInput" type="checkbox">
+                    <span>Chạy tiếp (--resume)</span>
                   </label>
                 </div>
               </div>
 
-              <div id="dmDiscovery" class="discovery-box hidden">
-                <div class="section-row">
-                  <h2>Chọn DM</h2>
-                  <button id="loadDmsButton" class="button button-secondary" type="button">Tải danh sách DMs</button>
-                </div>
-                <div class="form-grid two-columns">
-                  <label>
-                    <span>Lọc nhanh DM</span>
-                    <input id="dmFilterInput" type="search" placeholder="Nhập tên DM…" autocomplete="off">
-                  </label>
-                  <label>
-                    <span>DM channel</span>
-                    <select id="dmSelect">
-                      <option value="">Chưa tải danh sách</option>
-                    </select>
-                  </label>
-                  <label>
-                    <span>DM channel ID hoặc tên <b>*</b></span>
-                    <input id="dmManualInput" type="text" placeholder="Snowflake ID hoặc tên DM" autocomplete="off">
-                  </label>
-                </div>
+              <div class="action-bar">
+                <div id="selectionSummary" class="selection-summary">Chọn server và channel để bắt đầu crawl.</div>
+                <button id="startCrawlButton" class="button button-primary crawl-cta" type="submit" disabled>Bắt đầu crawl</button>
               </div>
 
-              <div class="options-section">
-                <h2>Tùy chọn crawl</h2>
-                <div class="form-grid three-columns">
+              <section id="progressBanner" class="progress-banner hidden" aria-live="polite" aria-label="Tiến độ crawl">
+                <div class="progress-heading">
+                  <div class="progress-title-block">
+                    <span id="jobStatusBadge" class="job-badge">queued</span>
+                    <span id="jobSubtitle" class="muted-text">Đang khởi tạo job</span>
+                  </div>
+                  <button id="dismissProgressButton" class="button button-secondary button-compact hidden" type="button" data-icon="close"><span>Ẩn</span></button>
+                </div>
+                <div class="progress-track" aria-hidden="true">
+                  <div id="progressBar" class="progress-bar"></div>
+                </div>
+                <div class="progress-meta-row">
+                  <span id="phaseText" class="phase-text">Đang chuẩn bị</span>
+                  <dl class="inline-stats">
+                    <div><dt>Tin nhắn</dt><dd id="statMessages">0</dd></div>
+                    <div><dt>Threads</dt><dd id="statThreads">0</dd></div>
+                    <div><dt>Media</dt><dd id="statMediaDownloaded">0</dd></div>
+                    <div><dt>Lỗi</dt><dd id="statMediaFailed">0</dd></div>
+                  </dl>
+                </div>
+                <div class="progress-detail-row">
+                  <span id="jobMessage" class="job-message">Đang kết nối SSE realtime…</span>
+                  <span id="currentThreadText" class="current-thread muted-text"></span>
+                </div>
+                <div class="progress-actions">
+                  <button id="cancelCrawlButton" class="button button-secondary button-compact" type="button" disabled>Hủy crawl</button>
+                  <button id="openCompletedExportButton" class="button button-primary button-compact hidden" type="button">Mở xem kết quả</button>
+                </div>
+              </section>
+
+              <details id="advancedDetails" class="advanced-details">
+                <summary data-icon="chevron"><span>Tùy chọn nâng cao</span></summary>
+                <div class="advanced-grid">
+                  <label>
+                    <span>Guild ID / tên</span>
+                    <input id="guildManualInput" type="text" placeholder="Tự điền khi chọn server" autocomplete="off">
+                  </label>
+                  <label>
+                    <span>Channel ID / tên</span>
+                    <input id="channelManualInput" type="text" placeholder="Tự điền khi chọn channel" autocomplete="off">
+                  </label>
                   <label>
                     <span>Tên thư mục lưu</span>
                     <input id="outputNameInput" type="text" placeholder="Tự gợi ý từ tên channel" autocomplete="off">
@@ -155,136 +187,86 @@
                     </select>
                   </label>
                   <label>
-                    <span>Media</span>
-                    <select id="mediaSelect">
-                      <option value="images" selected>Chỉ ảnh</option>
-                      <option value="all">Tất cả media</option>
-                      <option value="none">Không tải media</option>
-                    </select>
+                    <span>Giới hạn tùy chỉnh (--limit)</span>
+                    <input id="limitInput" type="number" min="1" placeholder="Không giới hạn">
                   </label>
                   <label>
                     <span>Media concurrency</span>
                     <input id="mediaConcurrencyInput" type="number" min="1" max="16" value="4">
                   </label>
-                  <label>
-                    <span>Giới hạn tin nhắn (--limit)</span>
-                    <input id="limitInput" type="number" min="1" placeholder="Không giới hạn">
-                  </label>
-                  <label>
-                    <span>After (ISO/Snowflake hoặc chọn ngày)</span>
+                  <label class="date-target-field">
+                    <span>After (ISO/Snowflake)</span>
                     <input id="afterInput" type="text" placeholder="2025-01-01T00:00:00Z" autocomplete="off">
                     <input id="afterDateInput" class="date-helper" type="datetime-local" aria-label="Chọn thời điểm after">
                   </label>
-                  <label>
-                    <span>Before (ISO/Snowflake hoặc chọn ngày)</span>
+                  <label class="date-target-field">
+                    <span>Before (ISO/Snowflake)</span>
                     <input id="beforeInput" type="text" placeholder="Snowflake ID hoặc ISO" autocomplete="off">
                     <input id="beforeDateInput" class="date-helper" type="datetime-local" aria-label="Chọn thời điểm before">
                   </label>
                 </div>
-                <div class="checkbox-row">
-                  <label class="checkbox-label">
-                    <input id="includeThreadsInput" type="checkbox" checked>
-                    <span>Bao gồm threads</span>
-                  </label>
-                  <label class="checkbox-label">
-                    <input id="resumeInput" type="checkbox">
-                    <span>Chạy tiếp từ checkpoint (--resume)</span>
-                  </label>
-                </div>
-              </div>
+              </details>
 
-              <div class="form-actions">
-                <button id="startCrawlButton" class="button button-primary" type="submit">Bắt đầu crawl</button>
-                <span id="crawlFormMessage" class="form-message" role="status"></span>
-              </div>
+              <div id="crawlFormMessage" class="form-message" role="status"></div>
             </form>
-
-            <section class="card progress-card" aria-labelledby="progressTitle">
-              <div class="section-row">
-                <div>
-                  <h2 id="progressTitle">Tiến độ realtime</h2>
-                  <p id="jobSubtitle" class="muted-text">Chưa có job nào đang chạy</p>
-                </div>
-                <span id="jobStatusBadge" class="job-badge">idle</span>
-              </div>
-              <div class="progress-track" aria-hidden="true">
-                <div id="progressBar" class="progress-bar"></div>
-              </div>
-              <div id="phaseText" class="phase-text">Sẵn sàng crawl.</div>
-              <dl class="stats-grid">
-                <div><dt>Tin nhắn</dt><dd id="statMessages">0</dd></div>
-                <div><dt>Threads</dt><dd id="statThreads">0</dd></div>
-                <div><dt>Media đã tải</dt><dd id="statMediaDownloaded">0</dd></div>
-                <div><dt>Media lỗi</dt><dd id="statMediaFailed">0</dd></div>
-              </dl>
-              <div class="current-thread-row">
-                <span class="muted-text">Thread hiện tại:</span>
-                <strong id="currentThreadText">—</strong>
-              </div>
-              <div id="jobMessage" class="job-message">Kết nối SSE sẽ cập nhật tại đây.</div>
-              <div class="form-actions">
-                <button id="cancelCrawlButton" class="button button-danger-outline" type="button" disabled>Hủy crawl</button>
-                <button id="openCompletedExportButton" class="button button-primary hidden" type="button">Mở xem kết quả ngay</button>
-              </div>
-            </section>
           </div>
         </section>
 
         <section id="viewerModePanel" class="mode-panel hidden" aria-labelledby="viewerTitle">
-          <div id="viewerEmptyState" class="empty-state card">
-            <h1>Trình xem hội thoại</h1>
+          <div id="viewerEmptyState" class="empty-state">
+            <h1>Lịch sử hội thoại</h1>
             <p>Chọn một bản export ở sidebar bên trái để đọc hội thoại, ảnh, threads và copy Markdown cho LLM.</p>
           </div>
 
-          <div id="viewerContent" class="hidden">
-            <header class="viewer-header card">
-              <div>
+          <div id="viewerContent" class="viewer-content hidden">
+            <header class="viewer-header">
+              <div class="viewer-heading-copy">
                 <h1 id="viewerTitle">Hội thoại</h1>
                 <p id="viewerSubtitle" class="muted-text"></p>
               </div>
               <dl class="viewer-stats">
                 <div><dt>Tin nhắn</dt><dd id="viewerMessageCount">0</dd></div>
-                <div><dt>Ảnh/media đã tải</dt><dd id="viewerMediaDownloaded">0</dd></div>
+                <div><dt>Ảnh đã tải</dt><dd id="viewerMediaDownloaded">0</dd></div>
                 <div><dt>Media lỗi</dt><dd id="viewerMediaFailed">0</dd></div>
                 <div><dt>Threads</dt><dd id="viewerThreadCount">0</dd></div>
               </dl>
             </header>
 
-            <div class="viewer-toolbar card">
+            <div class="viewer-toolbar">
               <div class="toolbar-row">
-                <label class="toolbar-search">
-                  <span>Tìm kiếm</span>
+                <label class="toolbar-search search-box" data-icon="search">
+                  <span class="visually-hidden">Tìm kiếm tin nhắn</span>
                   <input id="messageSearchInput" type="search" placeholder="Nội dung, tác giả, embed, forward…" autocomplete="off">
                 </label>
-                <label>
+                <label class="toolbar-select">
                   <span>Tác giả</span>
                   <select id="authorFilterSelect">
                     <option value="">Tất cả tác giả</option>
                   </select>
                 </label>
-                <label>
+                <label class="toolbar-select">
                   <span>Luồng xem</span>
                   <select id="threadSelect">
                     <option value="main">Channel chính</option>
                   </select>
                 </label>
               </div>
-              <div class="toolbar-row toolbar-actions-row">
+              <div class="toolbar-actions-row">
                 <div class="chip-group" aria-label="Bộ lọc nhanh">
                   <label class="filter-chip">
                     <input id="onlyMediaInput" type="checkbox">
-                    <span>Chỉ tin có ảnh/media</span>
+                    <span>Có ảnh/media</span>
                   </label>
                   <label class="filter-chip">
                     <input id="onlyRepliesInput" type="checkbox">
-                    <span>Chỉ tin reply</span>
+                    <span>Có reply</span>
                   </label>
                 </div>
                 <div class="toolbar-buttons">
-                  <button id="copyFullMarkdownButton" class="button button-secondary" type="button">Copy Markdown cho LLM</button>
-                  <button id="copyFilteredMarkdownButton" class="button button-secondary" type="button">Copy phần đang lọc (MD)</button>
-                  <a id="downloadMarkdownLink" class="button button-secondary" href="#">Tải .md</a>
-                  <a id="downloadJsonLink" class="button button-secondary" href="#">Tải .json</a>
+                  <button id="copyFullMarkdownButton" class="button button-secondary button-compact" type="button" data-icon="copy"><span>Copy Markdown</span></button>
+                  <button id="copyFilteredMarkdownButton" class="button button-secondary button-compact" type="button" data-icon="copy"><span>Copy phần lọc</span></button>
+                  <a id="downloadMarkdownLink" class="button button-secondary button-compact" href="#" data-icon="download"><span>Tải .md</span></a>
+                  <a id="downloadJsonLink" class="button button-secondary button-compact" href="#" data-icon="download"><span>Tải .json</span></a>
                 </div>
               </div>
               <div id="viewerActionMessage" class="form-message" role="status"></div>
@@ -298,7 +280,7 @@
   </div>
 
   <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true" aria-label="Xem ảnh phóng to">
-    <button id="lightboxCloseButton" class="lightbox-close" type="button" aria-label="Đóng lightbox">×</button>
+    <button id="lightboxCloseButton" class="lightbox-close" type="button" aria-label="Đóng lightbox" data-icon="close"></button>
     <figure class="lightbox-content">
       <img id="lightboxImage" alt="">
       <figcaption id="lightboxCaption"></figcaption>

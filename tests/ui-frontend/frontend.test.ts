@@ -7,14 +7,17 @@ import { fileURLToPath } from 'node:url';
 import {
   buildFilteredMarkdown,
   buildMediaUrl,
+  buildSelectionSummary,
   extractMediaFilename,
   filterMessages,
+  filterSelectableChannels,
   formatTimestamp,
   isSafeHttpUrl,
   parseMessageSegments,
+  resolveCrawlPreset,
   suggestOutputName,
 } from '../../src/ui/public/viewer-helpers.js';
-import type { HelperMessage } from '../../src/ui/public/viewer-helpers.js';
+import type { HelperChannel, HelperMessage, HelperThread } from '../../src/ui/public/viewer-helpers.js';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -207,6 +210,59 @@ test('buildFilteredMarkdown giữ reply sống, reply đã xóa, embed/forward/m
   assert.doesNotMatch(markdown, /\{.*emoji.*\}/u);
 });
 
+test('resolveCrawlPreset map preset nhanh sang payload crawl xác định', () => {
+  const nowMs = Date.parse('2025-01-31T12:00:00.000Z');
+  assert.deepEqual(resolveCrawlPreset('50', nowMs), { id: '50', label: '50 tin', values: { limit: 50 } });
+  assert.deepEqual(resolveCrawlPreset('200', nowMs), { id: '200', label: '200 tin', values: { limit: 200 } });
+  assert.deepEqual(resolveCrawlPreset('7d', nowMs), {
+    id: '7d',
+    label: '7 ngày',
+    values: { after: '2025-01-24T12:00:00.000Z' },
+  });
+  assert.deepEqual(resolveCrawlPreset('30d', nowMs), {
+    id: '30d',
+    label: '30 ngày',
+    values: { after: '2025-01-01T12:00:00.000Z' },
+  });
+  assert.deepEqual(resolveCrawlPreset('all', nowMs), { id: 'all', label: 'Toàn bộ', values: {} });
+  assert.equal(resolveCrawlPreset('unknown', nowMs), undefined);
+});
+
+test('filterSelectableChannels bỏ category, giữ channel/thread và lọc theo tên hoặc id', () => {
+  const channels: HelperChannel[] = [
+    { id: '100', name: 'general', type: 0 },
+    { id: '200', name: 'category không được chọn', type: 4 },
+    { id: '300', name: 'voice-room', type: 2 },
+  ];
+  const threads: HelperThread[] = [
+    { id: '400', name: 'release-thread', type: 11, parentId: '100' },
+  ];
+  assert.deepEqual(filterSelectableChannels(channels, threads, '').map((entry) => entry.id), ['100', '300', '400']);
+  assert.deepEqual(filterSelectableChannels(channels, threads, 'release').map((entry) => entry.id), ['400']);
+  assert.deepEqual(filterSelectableChannels(channels, threads, 'category').map((entry) => entry.id), []);
+  assert.equal(filterSelectableChannels(channels, threads, '')[2]?.kind, 'thread');
+});
+
+test('buildSelectionSummary tóm tắt server channel và preset trong một dòng', () => {
+  assert.equal(buildSelectionSummary({
+    sourceType: 'guild',
+    guildName: 'Cú Đêm AI',
+    channelName: 'ai-lười-chat-tổng-🫂',
+    scopeLabel: '200 tin',
+    mediaLabel: 'Chỉ ảnh',
+    includeThreads: true,
+  }), 'Cú Đêm AI / #ai-lười-chat-tổng-🫂 · 200 tin · Chỉ ảnh · Có threads');
+  assert.equal(buildSelectionSummary({
+    sourceType: 'dm',
+    channelName: 'Alice',
+    scopeLabel: 'Tùy chỉnh',
+    mediaLabel: 'Chỉ text',
+    includeThreads: false,
+    resume: true,
+  }), 'DM / Alice · Tùy chỉnh · Chỉ text · Không threads · Chạy tiếp');
+  assert.equal(buildSelectionSummary({ sourceType: 'guild' }), 'Chọn server và channel để bắt đầu crawl.');
+});
+
 test('các file static frontend tồn tại và JS pass node --check', () => {
   const publicFiles = ['index.html', 'styles.css', 'app.js', 'viewer-helpers.js'];
   for (const filename of publicFiles) {
@@ -245,10 +301,42 @@ test('frontend không dùng innerHTML hoặc HTML injection cho dữ liệu đ�
     assert.doesNotMatch(source, /\.outerHTML\b/u);
     assert.doesNotMatch(source, /insertAdjacentHTML/u);
     assert.doesNotMatch(source, /document\.write/u);
+    assert.doesNotMatch(source, /\beval\s*\(/u);
+    assert.doesNotMatch(source, /new\s+Function\b/u);
   }
   assert.match(appSource, /document\.createElement/u);
   assert.match(appSource, /textContent/u);
   assert.match(appSource, /encodeURIComponent/u);
+});
+
+test('frontend giữ craft floor: SVG helper, không Unicode icon, không border-left một cạnh', () => {
+  const html = readFileSync(path.join(projectRoot, 'src/ui/public/index.html'), 'utf8');
+  const css = readFileSync(path.join(projectRoot, 'src/ui/public/styles.css'), 'utf8');
+  const appSource = readFileSync(path.join(projectRoot, 'src/ui/public/app.js'), 'utf8');
+  assert.match(appSource, /document\.createElementNS\(SVG_NS, 'svg'\)/u);
+  assert.match(appSource, /stroke-width', '1\.75'/u);
+  for (const source of [html, appSource]) {
+    assert.doesNotMatch(source, /[↻↩×✓]/u);
+  }
+  assert.doesNotMatch(css, /border-left\s*:/u);
+  assert.doesNotMatch(css, /box-shadow:[^;]*0\s+0\s+0/u);
+  assert.match(css, /::selection/u);
+  assert.match(css, /caret-color/u);
+  assert.match(css, /:focus-visible/u);
+  assert.match(css, /::-webkit-scrollbar/u);
+  assert.match(css, /prefers-reduced-motion:\s*reduce/u);
+  assert.match(css, /font-variant-numeric:\s*tabular-nums/u);
+});
+
+test('crawl workspace dùng progressive disclosure và progress banner hidden khi idle', () => {
+  const html = readFileSync(path.join(projectRoot, 'src/ui/public/index.html'), 'utf8');
+  assert.match(html, /<details id="advancedDetails" class="advanced-details">/u);
+  assert.doesNotMatch(html, /<details[^>]*open/u);
+  assert.match(html, /id="progressBanner" class="progress-banner hidden"/u);
+  assert.match(html, /id="guildList" class="picker-list"/u);
+  assert.match(html, /id="channelList" class="picker-list"/u);
+  assert.match(html, /data-preset="200">200 tin/u);
+  assert.match(html, /data-media="images">Chỉ ảnh/u);
 });
 
 test('index.html có CSP self-only và nạp đúng static assets', () => {

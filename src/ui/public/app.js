@@ -1,12 +1,81 @@
 import {
   buildFilteredMarkdown,
   buildMediaUrl,
+  buildSelectionSummary,
   filterMessages,
+  filterSelectableChannels,
   formatTimestamp,
   isSafeHttpUrl,
   parseMessageSegments,
+  resolveCrawlPreset,
   suggestOutputName,
 } from './viewer-helpers.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+const ICON_SHAPES = {
+  refresh: [
+    ['path', { d: 'M21 12a9 9 0 1 1-2.64-6.36' }],
+    ['path', { d: 'M21 3v6h-6' }],
+  ],
+  search: [
+    ['circle', { cx: '11', cy: '11', r: '7' }],
+    ['path', { d: 'm20 20-3.8-3.8' }],
+  ],
+  reply: [
+    ['path', { d: 'M9 17 4 12l5-5' }],
+    ['path', { d: 'M4 12h9a7 7 0 0 1 7 7v1' }],
+  ],
+  thread: [
+    ['path', { d: 'M6 3v12' }],
+    ['path', { d: 'M18 9a3 3 0 0 0-3-3H6' }],
+    ['path', { d: 'M18 9v12' }],
+    ['path', { d: 'M15 6l3 3-3 3' }],
+    ['path', { d: 'M15 18l3 3-3 3' }],
+  ],
+  image: [
+    ['path', { d: 'M4 5h16v14H4z' }],
+    ['circle', { cx: '9', cy: '10', r: '1.6' }],
+    ['path', { d: 'm5 18 4.5-4.5 3 3L16 13l3 3' }],
+  ],
+  download: [
+    ['path', { d: 'M12 3v12' }],
+    ['path', { d: 'm7 10 5 5 5-5' }],
+    ['path', { d: 'M5 21h14' }],
+  ],
+  copy: [
+    ['path', { d: 'M9 9h10v12H9z' }],
+    ['path', { d: 'M5 15V3h12' }],
+  ],
+  close: [
+    ['path', { d: 'M18 6 6 18' }],
+    ['path', { d: 'm6 6 12 12' }],
+  ],
+  chevron: [
+    ['path', { d: 'm9 18 6-6-6-6' }],
+  ],
+  check: [
+    ['path', { d: 'm5 13 4 4L19 7' }],
+  ],
+  alert: [
+    ['path', { d: 'M12 3 2.8 19h18.4z' }],
+    ['path', { d: 'M12 9v4' }],
+    ['path', { d: 'M12 17h.01' }],
+  ],
+  plus: [
+    ['path', { d: 'M12 5v14' }],
+    ['path', { d: 'M5 12h14' }],
+  ],
+  hash: [
+    ['path', { d: 'M10 3 8 21' }],
+    ['path', { d: 'M16 3l-2 18' }],
+    ['path', { d: 'M4 9h17' }],
+    ['path', { d: 'M3 15h17' }],
+  ],
+  link: [
+    ['path', { d: 'M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71' }],
+    ['path', { d: 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71' }],
+  ],
+};
 
 const elements = {};
 const state = {
@@ -17,13 +86,31 @@ const state = {
   selectedExportDetail: undefined,
   bundle: undefined,
   mode: 'crawl',
+  sourceType: 'guild',
   guilds: [],
   guildChannels: [],
   guildThreads: [],
   dms: [],
+  selectedGuildId: '',
+  selectedChannelId: '',
+  selectedDmId: '',
+  manualChannelBySource: { guild: '', dm: '' },
+  guildsLoading: false,
+  channelsLoading: false,
+  dmsLoading: false,
+  guildsLoaded: false,
+  dmsLoaded: false,
+  guildsError: '',
+  channelsError: '',
+  dmsError: '',
+  channelsRequestSeq: 0,
+  scopePreset: '200',
+  scopeCustom: false,
+  mediaMode: 'images',
   currentJob: undefined,
   currentEventSource: undefined,
   completedExportId: undefined,
+  jobActive: false,
   outputNameTouched: false,
   activeThreadId: 'main',
   lightboxOpen: false,
@@ -31,19 +118,61 @@ const state = {
 
 const phaseLabels = new Map([
   ['starting', 'Đang khởi tạo job crawl'],
+  ['connecting', 'Đang kết nối Discord qua CDP'],
   ['resolve', 'Đang xác định guild/channel'],
   ['resolving', 'Đang xác định guild/channel'],
   ['messages', 'Đang crawl tin nhắn channel'],
+  ['crawling_channel', 'Đang crawl tin nhắn channel'],
   ['message_fetch', 'Đang crawl tin nhắn channel'],
   ['threads', 'Đang crawl threads'],
+  ['crawling_threads', 'Đang crawl threads'],
   ['media', 'Đang tải media về local'],
+  ['downloading_media', 'Đang tải media về local'],
   ['export', 'Đang ghi Markdown/JSON'],
   ['exporting', 'Đang ghi Markdown/JSON'],
+  ['done', 'Crawl hoàn tất'],
   ['completed', 'Crawl hoàn tất'],
+  ['failed', 'Crawl thất bại'],
+  ['cancelled', 'Crawl đã hủy'],
 ]);
 
-function byId(id) {
-  return document.getElementById(id);
+const mediaLabels = new Map([
+  ['images', 'Chỉ ảnh'],
+  ['all', 'Mọi file'],
+  ['none', 'Chỉ text'],
+]);
+
+function createSvgIcon(name) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '1.75');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.classList.add('ui-icon');
+  for (const [tagName, attributes] of ICON_SHAPES[name] ?? []) {
+    const shape = document.createElementNS(SVG_NS, tagName);
+    for (const [attribute, value] of Object.entries(attributes)) {
+      shape.setAttribute(attribute, value);
+    }
+    svg.append(shape);
+  }
+  return svg;
+}
+
+function prependIcon(element, name) {
+  if (element.querySelector(':scope > svg.ui-icon') !== null) {
+    return;
+  }
+  element.prepend(createSvgIcon(name));
+}
+
+function hydrateStaticIcons() {
+  for (const element of document.querySelectorAll('[data-icon]')) {
+    prependIcon(element, element.dataset.icon);
+  }
 }
 
 function collectElements() {
@@ -112,37 +241,70 @@ async function apiJson(path, options = {}) {
 }
 
 function jobIdOf(job) {
-  return job?.id ?? job?.jobId;
+  return job?.jobId ?? job?.id;
 }
 
 function isActiveJobStatus(status) {
-  return !['completed', 'failed', 'cancelled', 'canceled', 'error'].includes(String(status ?? '').toLowerCase());
+  return ['queued', 'running'].includes(String(status ?? '').toLowerCase());
+}
+
+function formatCount(value) {
+  return new Intl.NumberFormat('vi-VN').format(Number.isFinite(value) ? value : 0);
+}
+
+function doctorReady() {
+  return state.doctor?.ok === true;
+}
+
+function autoLoadDiscovery() {
+  if (!doctorReady()) {
+    return;
+  }
+  if (!state.guildsLoaded && !state.guildsLoading) {
+    void loadGuilds();
+  }
+  if (state.sourceType === 'dm' && !state.dmsLoaded && !state.dmsLoading) {
+    void loadDms();
+  }
 }
 
 function updateDoctor(report) {
   state.doctor = report;
-  const reachable = report?.cdpReachable === true && report?.targetFound === true;
+  const ready = report?.ok === true;
   elements.doctorDot.classList.remove('status-ok', 'status-error', 'status-unknown');
-  elements.doctorDot.classList.add(reachable ? 'status-ok' : 'status-error');
-  elements.doctorStatusText.textContent = reachable ? 'CDP đang kết nối' : 'CDP chưa sẵn sàng';
-  const target = typeof report?.targetTitle === 'string' && report.targetTitle !== '' ? ` · ${report.targetTitle}` : '';
-  const auth = report?.authCaptured === true ? ' · auth đã bắt trong RAM' : ' · chưa bắt được auth';
-  const endpoint = report?.host !== undefined && report?.port !== undefined ? `${report.host}:${report.port}` : 'không rõ endpoint';
-  elements.doctorDetailText.textContent = `${endpoint}${target}${auth}`;
+  elements.doctorDot.classList.add(ready ? 'status-ok' : 'status-error');
+  const port = report?.port !== undefined ? String(report.port) : '';
+  elements.doctorStatusText.textContent = ready ? `CDP ${port}` : 'CDP chưa sẵn sàng';
+  const targetTitle = typeof report?.targetTitle === 'string' && report.targetTitle !== '' ? report.targetTitle : 'Discord';
+  const detail = ready
+    ? ` · ${targetTitle}`
+    : ` · ${report?.message ?? 'Không kết nối được Discord'}`;
+  elements.doctorTargetText.textContent = detail;
+  const auth = report?.authCaptured === true ? 'auth đã bắt trong RAM' : 'chưa bắt được auth';
+  const endpoint = report?.host !== undefined && report?.port !== undefined ? `${report.host}:${report.port}` : 'endpoint không rõ';
+  elements.doctorPill.title = `${endpoint} · ${targetTitle} · ${auth}`;
 }
 
 async function loadDoctor() {
   elements.doctorDot.classList.remove('status-ok', 'status-error');
   elements.doctorDot.classList.add('status-unknown');
-  elements.doctorStatusText.textContent = 'Đang kiểm tra CDP…';
+  elements.doctorStatusText.textContent = 'Đang kiểm tra CDP';
+  elements.doctorTargetText.textContent = '';
+  elements.doctorPill.title = 'Đang kiểm tra CDP';
   try {
     const report = await apiJson('/api/doctor');
     updateDoctor(report);
+    if (report?.ok === true) {
+      autoLoadDiscovery();
+    }
   } catch (error) {
+    state.doctor = undefined;
     elements.doctorDot.classList.remove('status-ok', 'status-unknown');
     elements.doctorDot.classList.add('status-error');
-    elements.doctorStatusText.textContent = 'Không kiểm tra được CDP';
-    elements.doctorDetailText.textContent = error instanceof Error ? error.message : 'Lỗi không xác định';
+    elements.doctorStatusText.textContent = 'CDP chưa sẵn sàng';
+    const message = error instanceof Error ? error.message : 'Lỗi không xác định';
+    elements.doctorTargetText.textContent = ` · ${message}`;
+    elements.doctorPill.title = message;
   }
 }
 
@@ -152,16 +314,20 @@ async function restartDoctor() {
     return;
   }
   elements.doctorRestartButton.disabled = true;
-  elements.doctorStatusText.textContent = 'Đang khởi động lại Discord…';
+  elements.doctorStatusText.textContent = 'Đang restart Discord';
+  elements.doctorTargetText.textContent = '';
   try {
     const report = await apiJson('/api/doctor/restart', {
       method: 'POST',
       body: { confirm: true },
     });
     updateDoctor(report);
+    if (report?.ok === true) {
+      autoLoadDiscovery();
+    }
   } catch (error) {
-    elements.doctorStatusText.textContent = 'Khởi động lại thất bại';
-    elements.doctorDetailText.textContent = error instanceof Error ? error.message : 'Lỗi không xác định';
+    elements.doctorStatusText.textContent = 'Restart thất bại';
+    elements.doctorTargetText.textContent = ` · ${error instanceof Error ? error.message : 'Lỗi không xác định'}`;
   } finally {
     elements.doctorRestartButton.disabled = false;
   }
@@ -176,189 +342,229 @@ function setMode(mode) {
   elements.viewerModeButton.classList.toggle('active', !crawlActive);
 }
 
-function formatCount(value) {
-  return new Intl.NumberFormat('vi-VN').format(Number.isFinite(value) ? value : 0);
+function renderSkeletonRows(container, count = 6) {
+  clearElement(container);
+  for (let index = 0; index < count; index += 1) {
+    container.append(createElement('div', 'skeleton-row'));
+  }
 }
 
-function renderExportsList() {
-  clearElement(elements.exportsList);
-  elements.exportsRootText.textContent = state.exportsRoot === '' ? 'Không rõ thư mục output' : state.exportsRoot;
-  if (state.exports.length === 0) {
-    const empty = createElement('div', 'empty-export muted-text', 'Chưa có bản export nào.');
-    elements.exportsList.append(empty);
+function renderPickerMessage(container, text, isError = false) {
+  clearElement(container);
+  container.append(createElement('div', isError ? 'picker-error' : 'picker-empty', text));
+}
+
+function createPickerRow({ id, label, meta, active, iconName, onSelect }) {
+  const button = createElement('button', `picker-row${active ? ' active' : ''}`);
+  button.type = 'button';
+  button.setAttribute('role', 'option');
+  button.setAttribute('aria-selected', active ? 'true' : 'false');
+  button.title = label;
+  button.dataset.targetId = id;
+  if (iconName !== undefined) {
+    button.append(createSvgIcon(iconName));
+  }
+  button.append(createElement('span', 'picker-row-label', label));
+  if (meta !== undefined && meta !== '') {
+    button.append(createElement('span', 'picker-row-meta', meta));
+  }
+  button.addEventListener('click', onSelect);
+  return button;
+}
+
+function filteredGuilds() {
+  const query = elements.guildFilterInput.value.trim().toLocaleLowerCase();
+  if (query === '') {
+    return state.guilds;
+  }
+  return state.guilds.filter((guild) => `${guild.name} ${guild.id}`.toLocaleLowerCase().includes(query));
+}
+
+function selectedGuild() {
+  return state.guilds.find((guild) => guild.id === state.selectedGuildId);
+}
+
+function selectableChannels() {
+  return filterSelectableChannels(state.guildChannels, state.guildThreads, elements.channelFilterInput.value);
+}
+
+function selectedChannel() {
+  return filterSelectableChannels(state.guildChannels, state.guildThreads, '').find((channel) => channel.id === state.selectedChannelId);
+}
+
+function filteredDms() {
+  const query = elements.dmFilterInput.value.trim().toLocaleLowerCase();
+  if (query === '') {
+    return state.dms;
+  }
+  return state.dms.filter((channel) => `${channel.name} ${channel.id}`.toLocaleLowerCase().includes(query));
+}
+
+function selectedDm() {
+  return state.dms.find((channel) => channel.id === state.selectedDmId);
+}
+
+function renderGuildList() {
+  if (state.guildsLoading) {
+    renderSkeletonRows(elements.guildList);
     return;
   }
-  const sorted = [...state.exports].sort((left, right) => String(right.exportedAt ?? '').localeCompare(String(left.exportedAt ?? '')));
-  for (const item of sorted) {
-    const button = createElement('button', `export-item${item.id === state.selectedExportId ? ' active' : ''}`);
-    button.type = 'button';
-    button.setAttribute('role', 'listitem');
-
-    const titleRow = createElement('div', 'export-title');
-    titleRow.append(createElement('span', '', `#${item.channel?.name ?? item.id}`));
-    titleRow.append(createElement('span', 'muted-text', formatTimestamp(item.exportedAt)));
-    button.append(titleRow);
-
-    button.append(createElement('div', 'export-guild', item.guild?.name ?? 'DM / không có guild'));
-    const stats = createElement('div', 'export-stats');
-    stats.append(createElement('span', 'stat-pill', `${formatCount(item.messageCount)} tin`));
-    stats.append(createElement('span', 'stat-pill', `${formatCount(item.mediaDownloaded)} media`));
-    stats.append(createElement('span', 'stat-pill', `${formatCount(item.threadCount)} threads`));
-    if (item.mediaFailed > 0) {
-      stats.append(createElement('span', 'stat-pill', `${formatCount(item.mediaFailed)} lỗi media`));
-    }
-    button.append(stats);
-    button.addEventListener('click', () => {
-      void openExport(item.id);
-    });
-    elements.exportsList.append(button);
+  if (state.guildsError !== '') {
+    renderPickerMessage(elements.guildList, `${state.guildsError} Bấm Làm mới để thử lại.`, true);
+    return;
   }
+  const guilds = filteredGuilds();
+  if (guilds.length === 0) {
+    const text = state.guildsLoaded
+      ? 'Không có server khớp bộ lọc.'
+      : 'Đang chờ CDP sẵn sàng để tải server.';
+    renderPickerMessage(elements.guildList, text);
+    return;
+  }
+  clearElement(elements.guildList);
+  const fragment = document.createDocumentFragment();
+  for (const guild of guilds) {
+    fragment.append(createPickerRow({
+      id: guild.id,
+      label: guild.name,
+      active: guild.id === state.selectedGuildId,
+      onSelect: () => selectGuild(guild),
+    }));
+  }
+  elements.guildList.append(fragment);
 }
 
-async function loadExports() {
-  try {
-    const data = await apiJson('/api/exports');
-    state.exportsRoot = typeof data.outRoot === 'string' ? data.outRoot : '';
-    state.exports = Array.isArray(data.exports) ? data.exports : [];
-    renderExportsList();
-  } catch (error) {
-    elements.exportsRootText.textContent = error instanceof Error ? error.message : 'Không tải được exports';
+function renderChannelList() {
+  if (state.channelsLoading) {
+    renderSkeletonRows(elements.channelList);
+    return;
   }
+  if (state.channelsError !== '') {
+    renderPickerMessage(elements.channelList, `${state.channelsError} Chọn lại server hoặc bấm Làm mới.`, true);
+    return;
+  }
+  if (state.selectedGuildId === '' && elements.guildManualInput.value.trim() === '') {
+    renderPickerMessage(elements.channelList, 'Chọn một server để tải channels.');
+    return;
+  }
+  const channels = selectableChannels();
+  if (channels.length === 0) {
+    renderPickerMessage(elements.channelList, 'Không có channel/thread khớp bộ lọc.');
+    return;
+  }
+  clearElement(elements.channelList);
+  const fragment = document.createDocumentFragment();
+  for (const channel of channels) {
+    fragment.append(createPickerRow({
+      id: channel.id,
+      label: `#${channel.name}`,
+      meta: channel.kind === 'thread' ? 'thread' : undefined,
+      active: channel.id === state.selectedChannelId,
+      iconName: channel.kind === 'thread' ? 'thread' : undefined,
+      onSelect: () => selectChannel(channel),
+    }));
+  }
+  elements.channelList.append(fragment);
 }
 
-function optionElement(value, label) {
-  const option = document.createElement('option');
-  option.value = value;
-  option.textContent = label;
-  return option;
+function renderDmList() {
+  if (state.dmsLoading) {
+    renderSkeletonRows(elements.dmList);
+    return;
+  }
+  if (state.dmsError !== '') {
+    renderPickerMessage(elements.dmList, `${state.dmsError} Bấm Làm mới để thử lại.`, true);
+    return;
+  }
+  const dms = filteredDms();
+  if (dms.length === 0) {
+    const text = state.dmsLoaded
+      ? 'Không có DM khớp bộ lọc.'
+      : 'Đang chờ CDP sẵn sàng để tải DM.';
+    renderPickerMessage(elements.dmList, text);
+    return;
+  }
+  clearElement(elements.dmList);
+  const fragment = document.createDocumentFragment();
+  for (const channel of dms) {
+    fragment.append(createPickerRow({
+      id: channel.id,
+      label: channel.name,
+      active: channel.id === state.selectedDmId,
+      onSelect: () => selectDm(channel),
+    }));
+  }
+  elements.dmList.append(fragment);
 }
 
-function renderGuildOptions() {
-  const filter = elements.guildFilterInput.value.trim().toLocaleLowerCase();
-  const previousValue = elements.guildSelect.value;
-  clearElement(elements.guildSelect);
-  elements.guildSelect.append(optionElement('', state.guilds.length === 0 ? 'Chưa tải danh sách' : 'Chọn server…'));
-  for (const guild of state.guilds) {
-    const label = `${guild.name} (${guild.id})`;
-    if (filter !== '' && !label.toLocaleLowerCase().includes(filter)) {
-      continue;
-    }
-    elements.guildSelect.append(optionElement(guild.id, label));
-  }
-  if ([...elements.guildSelect.options].some((option) => option.value === previousValue)) {
-    elements.guildSelect.value = previousValue;
-  }
-}
-
-function channelTypeLabel(type) {
-  if (type === 11 || type === 12 || type === 10) {
-    return 'thread';
-  }
-  if (type === 2) {
-    return 'voice';
-  }
-  if (type === 4) {
-    return 'category';
-  }
-  return 'channel';
-}
-
-function renderChannelOptions() {
-  const filter = elements.channelFilterInput.value.trim().toLocaleLowerCase();
-  const previousValue = elements.channelSelect.value;
-  clearElement(elements.channelSelect);
-  const all = [
-    ...state.guildChannels.map((channel) => ({ ...channel, kindLabel: channelTypeLabel(channel.type) })),
-    ...state.guildThreads.map((thread) => ({ ...thread, kindLabel: 'thread' })),
-  ];
-  elements.channelSelect.append(optionElement('', all.length === 0 ? 'Chọn server trước hoặc nhập tay' : 'Chọn channel…'));
-  for (const channel of all) {
-    const label = `#${channel.name} · ${channel.kindLabel} · ${channel.id}`;
-    if (filter !== '' && !label.toLocaleLowerCase().includes(filter)) {
-      continue;
-    }
-    elements.channelSelect.append(optionElement(channel.id, label));
-  }
-  if ([...elements.channelSelect.options].some((option) => option.value === previousValue)) {
-    elements.channelSelect.value = previousValue;
-  }
-}
-
-function renderDmOptions() {
-  const filter = elements.dmFilterInput.value.trim().toLocaleLowerCase();
-  const previousValue = elements.dmSelect.value;
-  clearElement(elements.dmSelect);
-  elements.dmSelect.append(optionElement('', state.dms.length === 0 ? 'Chưa tải danh sách' : 'Chọn DM…'));
-  for (const channel of state.dms) {
-    const label = `${channel.name || channel.id} (${channel.id})`;
-    if (filter !== '' && !label.toLocaleLowerCase().includes(filter)) {
-      continue;
-    }
-    elements.dmSelect.append(optionElement(channel.id, label));
-  }
-  if ([...elements.dmSelect.options].some((option) => option.value === previousValue)) {
-    elements.dmSelect.value = previousValue;
-  }
+function renderPickers() {
+  renderGuildList();
+  renderChannelList();
+  renderDmList();
 }
 
 async function loadGuilds() {
-  elements.loadGuildsButton.disabled = true;
+  state.guildsLoading = true;
+  state.guildsError = '';
+  renderGuildList();
   try {
     const data = await apiJson('/api/guilds');
     state.guilds = Array.isArray(data.guilds) ? data.guilds : [];
-    renderGuildOptions();
-    setMessage(elements.crawlFormMessage, `Đã tải ${state.guilds.length} servers.`, 'success');
+    state.guildsLoaded = true;
+    setMessage(elements.crawlFormMessage, `Đã tải ${formatCount(state.guilds.length)} servers.`, 'success');
   } catch (error) {
-    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Không tải được servers', 'error');
+    state.guildsError = error instanceof Error ? error.message : 'Không tải được servers.';
   } finally {
-    elements.loadGuildsButton.disabled = false;
+    state.guildsLoading = false;
+    renderGuildList();
+    updateSelectionSummary();
   }
 }
 
-async function loadChannelsForSelectedGuild() {
-  const guildId = elements.guildSelect.value;
-  if (guildId === '') {
-    state.guildChannels = [];
-    state.guildThreads = [];
-    renderChannelOptions();
-    return;
-  }
-  elements.channelSelect.disabled = true;
+async function loadChannelsForGuild(guildId, sequence) {
+  state.channelsLoading = true;
+  state.channelsError = '';
+  state.guildChannels = [];
+  state.guildThreads = [];
+  renderChannelList();
   try {
     const data = await apiJson(`/api/guilds/${encodePath(guildId)}/channels?threads=1`);
+    if (sequence !== state.channelsRequestSeq) {
+      return;
+    }
     state.guildChannels = Array.isArray(data.channels) ? data.channels : [];
     state.guildThreads = Array.isArray(data.threads) ? data.threads : [];
-    renderChannelOptions();
-    setMessage(elements.crawlFormMessage, `Đã tải ${state.guildChannels.length} channels và ${state.guildThreads.length} threads.`, 'success');
+    setMessage(elements.crawlFormMessage, `Đã tải ${formatCount(state.guildChannels.length)} channels và ${formatCount(state.guildThreads.length)} threads.`, 'success');
   } catch (error) {
-    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Không tải được channels', 'error');
+    if (sequence !== state.channelsRequestSeq) {
+      return;
+    }
+    state.channelsError = error instanceof Error ? error.message : 'Không tải được channels.';
   } finally {
-    elements.channelSelect.disabled = false;
+    if (sequence === state.channelsRequestSeq) {
+      state.channelsLoading = false;
+      renderChannelList();
+      updateSelectionSummary();
+    }
   }
 }
 
 async function loadDms() {
-  elements.loadDmsButton.disabled = true;
+  state.dmsLoading = true;
+  state.dmsError = '';
+  renderDmList();
   try {
     const data = await apiJson('/api/dms');
     state.dms = Array.isArray(data.channels) ? data.channels : [];
-    renderDmOptions();
-    setMessage(elements.crawlFormMessage, `Đã tải ${state.dms.length} DM channels.`, 'success');
+    state.dmsLoaded = true;
+    setMessage(elements.crawlFormMessage, `Đã tải ${formatCount(state.dms.length)} DM channels.`, 'success');
   } catch (error) {
-    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Không tải được DMs', 'error');
+    state.dmsError = error instanceof Error ? error.message : 'Không tải được DMs.';
   } finally {
-    elements.loadDmsButton.disabled = false;
+    state.dmsLoading = false;
+    renderDmList();
+    updateSelectionSummary();
   }
-}
-
-function selectedSourceType() {
-  return document.querySelector('input[name="sourceType"]:checked')?.value ?? 'guild';
-}
-
-function updateSourceMode() {
-  const isGuild = selectedSourceType() === 'guild';
-  elements.guildDiscovery.classList.toggle('hidden', !isGuild);
-  elements.dmDiscovery.classList.toggle('hidden', isGuild);
 }
 
 function suggestOutputFromChannelName(channelName) {
@@ -370,14 +576,167 @@ function suggestOutputFromChannelName(channelName) {
   elements.outputNameInput.placeholder = suggestion;
 }
 
-function channelNameFromSelect(select) {
-  const option = select.selectedOptions?.[0];
-  if (option === undefined || select.value === '') {
-    return '';
+function updateSelectionSummary() {
+  const manualChannel = elements.channelManualInput.value.trim();
+  const manualGuild = elements.guildManualInput.value.trim();
+  const guild = selectedGuild();
+  const channel = selectedChannel();
+  const dm = selectedDm();
+  const isDm = state.sourceType === 'dm';
+  const target = isDm ? dm : channel;
+  const manualLooksNamed = manualChannel !== '' && !/^\d{15,25}$/u.test(manualChannel);
+  const channelName = manualLooksNamed ? manualChannel : target?.name ?? '';
+  const channelId = manualChannel !== '' && !manualLooksNamed ? manualChannel : target?.id ?? '';
+  const preset = resolveCrawlPreset(state.scopePreset);
+  const summary = buildSelectionSummary({
+    sourceType: state.sourceType,
+    guildName: manualGuild !== '' && manualGuild !== guild?.id ? manualGuild : guild?.name,
+    channelName,
+    channelId,
+    scopeLabel: state.scopeCustom ? 'Tùy chỉnh' : preset?.label ?? 'Tùy chỉnh',
+    mediaLabel: mediaLabels.get(state.mediaMode) ?? 'Chỉ ảnh',
+    includeThreads: elements.includeThreadsInput.checked,
+    resume: elements.resumeInput.checked,
+  });
+  elements.selectionSummary.textContent = summary;
+  const ready = manualChannel !== '' || channelId !== '';
+  elements.selectionSummary.classList.toggle('ready', ready);
+  elements.startCrawlButton.disabled = !ready || state.jobActive;
+  elements.guildManualInput.disabled = isDm;
+}
+
+function selectGuild(guild) {
+  state.selectedGuildId = guild.id;
+  state.selectedChannelId = '';
+  elements.guildManualInput.value = guild.id;
+  elements.channelManualInput.value = '';
+  renderGuildList();
+  updateSelectionSummary();
+  const sequence = state.channelsRequestSeq + 1;
+  state.channelsRequestSeq = sequence;
+  void loadChannelsForGuild(guild.id, sequence);
+}
+
+function selectChannel(channel) {
+  state.selectedChannelId = channel.id;
+  elements.channelManualInput.value = channel.id;
+  suggestOutputFromChannelName(channel.name);
+  renderChannelList();
+  updateSelectionSummary();
+}
+
+function selectDm(channel) {
+  state.selectedDmId = channel.id;
+  elements.channelManualInput.value = channel.id;
+  suggestOutputFromChannelName(channel.name);
+  renderDmList();
+  updateSelectionSummary();
+}
+
+function syncManualGuild() {
+  const value = elements.guildManualInput.value.trim();
+  const match = state.guilds.find((guild) => guild.id === value || guild.name.toLocaleLowerCase() === value.toLocaleLowerCase());
+  if (match !== undefined && match.id !== state.selectedGuildId) {
+    selectGuild(match);
+    return;
   }
-  const text = option.textContent ?? '';
-  const firstPart = text.split(' · ', 1)[0] ?? '';
-  return firstPart.replace(/^#/u, '').replace(/\s+\([^)]*\)$/u, '');
+  if (value === '') {
+    state.selectedGuildId = '';
+    state.selectedChannelId = '';
+    state.channelsRequestSeq += 1;
+    state.guildChannels = [];
+    state.guildThreads = [];
+    state.channelsError = '';
+    renderGuildList();
+    renderChannelList();
+  }
+  updateSelectionSummary();
+}
+
+function syncManualChannel() {
+  const value = elements.channelManualInput.value.trim();
+  if (state.sourceType === 'dm') {
+    const match = state.dms.find((channel) => channel.id === value || channel.name.toLocaleLowerCase() === value.toLocaleLowerCase());
+    state.selectedDmId = match?.id ?? '';
+    if (match !== undefined) {
+      renderDmList();
+    }
+  } else {
+    const match = filterSelectableChannels(state.guildChannels, state.guildThreads, '').find((channel) => channel.id === value || channel.name.toLocaleLowerCase() === value.toLocaleLowerCase());
+    state.selectedChannelId = match?.id ?? '';
+    if (match !== undefined) {
+      renderChannelList();
+    }
+  }
+  if (value !== '' && !/^\d{15,25}$/u.test(value)) {
+    suggestOutputFromChannelName(value);
+  }
+  updateSelectionSummary();
+}
+
+function setSourceType(sourceType) {
+  state.manualChannelBySource[state.sourceType] = elements.channelManualInput.value;
+  state.sourceType = sourceType;
+  elements.channelManualInput.value = state.manualChannelBySource[sourceType] ?? '';
+  const isGuild = sourceType === 'guild';
+  elements.guildSourceButton.classList.toggle('active', isGuild);
+  elements.dmSourceButton.classList.toggle('active', !isGuild);
+  elements.guildSourceButton.setAttribute('aria-pressed', isGuild ? 'true' : 'false');
+  elements.dmSourceButton.setAttribute('aria-pressed', isGuild ? 'false' : 'true');
+  elements.guildPicker.classList.toggle('hidden', !isGuild);
+  elements.dmPicker.classList.toggle('hidden', isGuild);
+  if (!isGuild && doctorReady() && !state.dmsLoaded && !state.dmsLoading) {
+    void loadDms();
+  }
+  updateSelectionSummary();
+}
+
+function refreshCurrentSource() {
+  if (state.sourceType === 'dm') {
+    void loadDms();
+    return;
+  }
+  void loadGuilds();
+  const guildId = elements.guildManualInput.value.trim() || state.selectedGuildId;
+  if (guildId !== '') {
+    const sequence = state.channelsRequestSeq + 1;
+    state.channelsRequestSeq = sequence;
+    void loadChannelsForGuild(guildId, sequence);
+  }
+}
+
+function setActiveButtonInGroup(group, predicate) {
+  for (const button of group.querySelectorAll('button')) {
+    button.classList.toggle('active', predicate(button));
+  }
+}
+
+function applyScopePreset(presetId) {
+  const preset = resolveCrawlPreset(presetId);
+  if (preset === undefined) {
+    return;
+  }
+  state.scopePreset = preset.id;
+  state.scopeCustom = false;
+  elements.limitInput.value = preset.values.limit !== undefined ? String(preset.values.limit) : '';
+  elements.afterInput.value = preset.values.after ?? '';
+  elements.beforeInput.value = '';
+  elements.afterDateInput.value = '';
+  elements.beforeDateInput.value = '';
+  setActiveButtonInGroup(elements.scopePresetGroup, (button) => button.dataset.preset === preset.id);
+  updateSelectionSummary();
+}
+
+function markScopeCustom() {
+  state.scopeCustom = true;
+  setActiveButtonInGroup(elements.scopePresetGroup, () => false);
+  updateSelectionSummary();
+}
+
+function setMediaMode(mediaMode) {
+  state.mediaMode = mediaMode;
+  setActiveButtonInGroup(elements.mediaModeGroup, (button) => button.dataset.media === mediaMode);
+  updateSelectionSummary();
 }
 
 function integerOrUndefined(value) {
@@ -395,27 +754,25 @@ function syncDatetimeInput(dateInput, targetInput) {
   const date = new Date(dateInput.value);
   if (!Number.isNaN(date.getTime())) {
     targetInput.value = date.toISOString();
+    markScopeCustom();
   }
 }
 
 function buildCrawlPayload() {
-  const sourceType = selectedSourceType();
-  const channel = sourceType === 'dm'
-    ? elements.dmManualInput.value.trim() || elements.dmSelect.value
-    : elements.channelManualInput.value.trim() || elements.channelSelect.value;
+  const channel = elements.channelManualInput.value.trim() || (state.sourceType === 'dm' ? state.selectedDmId : state.selectedChannelId);
   if (channel === '') {
-    throw new Error('Vui lòng chọn hoặc nhập channel/DM cần crawl.');
+    throw new Error(state.sourceType === 'dm' ? 'Vui lòng chọn hoặc nhập DM cần crawl.' : 'Vui lòng chọn hoặc nhập channel cần crawl.');
   }
   const payload = {
     channel,
     format: elements.formatSelect.value,
-    media: elements.mediaSelect.value,
+    media: state.mediaMode,
     includeThreads: elements.includeThreadsInput.checked,
     resume: elements.resumeInput.checked,
     mediaConcurrency: integerOrUndefined(elements.mediaConcurrencyInput.value) ?? 4,
   };
-  if (sourceType === 'guild') {
-    const guild = elements.guildManualInput.value.trim() || elements.guildSelect.value;
+  if (state.sourceType === 'guild') {
+    const guild = elements.guildManualInput.value.trim() || state.selectedGuildId;
     if (guild !== '') {
       payload.guild = guild;
     }
@@ -460,13 +817,22 @@ function terminalStatusClass(status) {
   if (normalized === 'cancelled' || normalized === 'canceled') {
     return 'cancelled';
   }
+  if (normalized === 'queued') {
+    return 'queued';
+  }
   return 'running';
+}
+
+function showProgressBanner() {
+  elements.progressBanner.classList.remove('hidden');
 }
 
 function applyProgress(progress) {
   const status = String(progress.status ?? 'running');
   const normalizedStatus = terminalStatusClass(status);
   const active = isActiveJobStatus(status);
+  state.jobActive = active;
+  showProgressBanner();
   elements.jobStatusBadge.textContent = status;
   elements.jobStatusBadge.className = `job-badge ${normalizedStatus}`;
   elements.jobSubtitle.textContent = progress.jobId !== undefined ? `Job ${progress.jobId}` : 'Job crawl đang chạy';
@@ -475,25 +841,27 @@ function applyProgress(progress) {
   elements.statThreads.textContent = formatCount(progress.threadCount ?? 0);
   elements.statMediaDownloaded.textContent = formatCount(progress.mediaDownloaded ?? 0);
   elements.statMediaFailed.textContent = formatCount(progress.mediaFailed ?? 0);
-  elements.currentThreadText.textContent = progress.currentThreadName ?? '—';
+  elements.currentThreadText.textContent = progress.currentThreadName !== undefined ? `Thread: ${progress.currentThreadName}` : '';
   elements.jobMessage.textContent = progress.error ?? progress.message ?? 'Đang nhận tiến độ realtime…';
+  elements.jobMessage.title = elements.jobMessage.textContent;
   elements.progressBar.classList.toggle('indeterminate', active);
-  elements.progressBar.style.width = active ? '' : status.toLowerCase() === 'completed' ? '100%' : '8%';
+  elements.progressBar.style.width = active ? '' : status.toLowerCase() === 'completed' ? '100%' : '12%';
   elements.cancelCrawlButton.disabled = !active;
+  elements.dismissProgressButton.classList.toggle('hidden', active);
+  elements.openCompletedExportButton.classList.toggle('hidden', status.toLowerCase() !== 'completed' || progress.exportId === undefined);
   if (!active) {
     closeEventSource();
   }
   if (status.toLowerCase() === 'completed') {
     state.completedExportId = progress.exportId;
-    if (state.completedExportId !== undefined) {
-      elements.openCompletedExportButton.classList.remove('hidden');
-    }
     void loadExports();
   }
+  updateSelectionSummary();
 }
 
 function connectJobEvents(jobId) {
   closeEventSource();
+  showProgressBanner();
   elements.jobSubtitle.textContent = `Job ${jobId}`;
   elements.jobMessage.textContent = 'Đang kết nối SSE realtime…';
   const source = new EventSource(`/api/crawl/jobs/${encodePath(jobId)}/events`);
@@ -518,10 +886,11 @@ async function startCrawl(event) {
   try {
     payload = buildCrawlPayload();
   } catch (error) {
-    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Cấu hình crawl chưa hợp lệ', 'error');
+    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Cấu hình crawl chưa hợp lệ.', 'error');
     return;
   }
-  elements.startCrawlButton.disabled = true;
+  state.jobActive = true;
+  updateSelectionSummary();
   elements.openCompletedExportButton.classList.add('hidden');
   state.completedExportId = undefined;
   setMessage(elements.crawlFormMessage, 'Đang khởi tạo job crawl…');
@@ -538,15 +907,16 @@ async function startCrawl(event) {
     setMessage(elements.crawlFormMessage, 'Job crawl đã được tạo.', 'success');
     connectJobEvents(jobId);
   } catch (error) {
-    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Không khởi tạo được crawl', 'error');
+    state.jobActive = false;
+    setMessage(elements.crawlFormMessage, error instanceof Error ? error.message : 'Không khởi tạo được crawl.', 'error');
   } finally {
-    elements.startCrawlButton.disabled = false;
+    updateSelectionSummary();
   }
 }
 
 async function cancelCurrentJob() {
-  const jobId = jobIdOf(state.currentJob) ?? state.currentJob?.jobId ?? elements.jobSubtitle.textContent.replace(/^Job\s+/u, '');
-  if (jobId === undefined || jobId === '' || jobId === 'Chưa có job nào đang chạy') {
+  const jobId = jobIdOf(state.currentJob) ?? state.currentJob?.jobId;
+  if (jobId === undefined || jobId === '') {
     return;
   }
   elements.cancelCrawlButton.disabled = true;
@@ -555,7 +925,7 @@ async function cancelCurrentJob() {
     state.currentJob = data.job;
     elements.jobMessage.textContent = 'Đã gửi yêu cầu hủy crawl.';
   } catch (error) {
-    elements.jobMessage.textContent = error instanceof Error ? error.message : 'Không hủy được job';
+    elements.jobMessage.textContent = error instanceof Error ? error.message : 'Không hủy được job.';
     elements.cancelCrawlButton.disabled = false;
   }
 }
@@ -577,14 +947,63 @@ async function restoreRunningJob() {
       const latest = [...jobs].sort((left, right) => String(right.updatedAt ?? right.createdAt ?? '').localeCompare(String(left.updatedAt ?? left.createdAt ?? '')))[0];
       if (latest !== undefined) {
         state.currentJob = latest;
-        elements.jobSubtitle.textContent = `Job gần nhất ${jobIdOf(latest) ?? ''}`;
-        elements.jobStatusBadge.textContent = latest.status ?? 'unknown';
-        elements.jobStatusBadge.className = `job-badge ${terminalStatusClass(latest.status)}`;
+        applyProgress(latest);
       }
     }
   } catch {
     elements.jobMessage.textContent = 'Không khôi phục được trạng thái job khi tải trang.';
   }
+}
+
+function renderExportsList() {
+  clearElement(elements.exportsList);
+  elements.exportsRootText.textContent = state.exportsRoot === '' ? 'Không rõ thư mục output' : state.exportsRoot;
+  elements.exportsRootText.title = elements.exportsRootText.textContent;
+  if (state.exports.length === 0) {
+    elements.exportsList.append(createElement('div', 'empty-export muted-text', 'Chưa có bản export nào.'));
+    return;
+  }
+  const sorted = [...state.exports].sort((left, right) => String(right.exportedAt ?? '').localeCompare(String(left.exportedAt ?? '')));
+  for (const item of sorted) {
+    const button = createElement('button', `export-item${item.id === state.selectedExportId ? ' active' : ''}`);
+    button.type = 'button';
+    button.setAttribute('role', 'listitem');
+    const titleRow = createElement('div', 'export-title');
+    titleRow.append(createElement('span', '', `#${item.channel?.name ?? item.id}`));
+    titleRow.append(createElement('span', 'muted-text', formatTimestamp(item.exportedAt)));
+    button.append(titleRow);
+    button.append(createElement('div', 'export-guild', item.guild?.name ?? 'DM / không có guild'));
+    const stats = createElement('div', 'export-stats');
+    stats.append(createElement('span', 'stat-pill', `${formatCount(item.messageCount)} tin`));
+    stats.append(createElement('span', 'stat-pill', `${formatCount(item.mediaDownloaded)} media`));
+    stats.append(createElement('span', 'stat-pill', `${formatCount(item.threadCount)} threads`));
+    if (item.mediaFailed > 0) {
+      stats.append(createElement('span', 'stat-pill', `${formatCount(item.mediaFailed)} lỗi media`));
+    }
+    button.append(stats);
+    button.addEventListener('click', () => {
+      void openExport(item.id);
+    });
+    elements.exportsList.append(button);
+  }
+}
+
+async function loadExports() {
+  try {
+    const data = await apiJson('/api/exports');
+    state.exportsRoot = typeof data.outRoot === 'string' ? data.outRoot : '';
+    state.exports = Array.isArray(data.exports) ? data.exports : [];
+    renderExportsList();
+  } catch (error) {
+    elements.exportsRootText.textContent = error instanceof Error ? error.message : 'Không tải được exports';
+  }
+}
+
+function optionElement(value, label) {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = label;
+  return option;
 }
 
 function collectAuthors(bundle) {
@@ -737,21 +1156,21 @@ function appendMediaAssets(container, assets, exportId) {
       link.href = mediaUrl;
       link.textContent = asset.filename ?? 'Tải tệp đã lưu';
       link.setAttribute('download', asset.filename ?? '');
-      fileBox.append(link);
+      fileBox.append(createSvgIcon('download'), link);
       fileBox.append(createElement('span', 'media-kind', `Đã tải local${asset.bytes !== undefined ? ` · ${formatBytes(asset.bytes)}` : ''}`));
       grid.append(fileBox);
       continue;
     }
     if (asset.status === 'failed') {
       const errorBox = createElement('div', 'media-error');
-      errorBox.append(createElement('strong', '', `Media lỗi: ${asset.filename ?? 'không rõ tên'}`));
+      errorBox.append(createSvgIcon('alert'), createElement('strong', '', `Media lỗi: ${asset.filename ?? 'không rõ tên'}`));
       errorBox.append(createElement('span', 'media-kind', asset.error ?? 'Không rõ lỗi'));
       appendOriginalMediaLink(errorBox, asset.originalUrl);
       grid.append(errorBox);
       continue;
     }
     const skippedBox = createElement('div', 'media-file');
-    skippedBox.append(createElement('strong', '', asset.filename ?? 'Media chưa tải'));
+    skippedBox.append(createSvgIcon('image'), createElement('strong', '', asset.filename ?? 'Media chưa tải'));
     skippedBox.append(createElement('span', 'media-kind', 'Không được tải theo cấu hình crawl'));
     appendOriginalMediaLink(skippedBox, asset.originalUrl);
     grid.append(skippedBox);
@@ -761,6 +1180,9 @@ function appendMediaAssets(container, assets, exportId) {
 
 function appendEmbed(container, embed) {
   const card = createElement('div', 'embed-card');
+  const label = createElement('div', 'embed-label');
+  label.append(createSvgIcon('link'), document.createTextNode('Embed'));
+  card.append(label);
   const title = createElement('div', 'embed-title');
   if (embed.url !== undefined && isSafeHttpUrl(embed.url)) {
     title.append(safeAnchor(embed.url, '', embed.title ?? embed.url));
@@ -789,7 +1211,10 @@ function appendEmbed(container, embed) {
 
 function appendForward(container, forward, exportId) {
   const card = createElement('div', 'forward-card');
-  card.append(createElement('div', 'forward-time', `Forwarded snapshot · ${formatTimestamp(forward.timestamp)}`));
+  const label = createElement('div', 'forward-label');
+  label.append(createSvgIcon('reply'), document.createTextNode('Forwarded snapshot'));
+  card.append(label);
+  card.append(createElement('div', 'forward-time', formatTimestamp(forward.timestamp)));
   if (forward.content.trim() !== '') {
     const content = createElement('div', 'forward-content');
     appendMessageContent(content, forward.content);
@@ -827,21 +1252,24 @@ function appendReplyCard(container, message) {
     return;
   }
   if (!replyTo.available) {
-    const unavailable = createElement('div', 'reply-card unavailable', `↩ [Tin nhắn gốc đã bị xóa / không khả dụng] · [#${replyTo.messageId}]`);
+    const unavailable = createElement('div', 'reply-card unavailable');
+    unavailable.append(createSvgIcon('alert'));
+    unavailable.append(createElement('span', '', `Tin nhắn gốc đã bị xóa / không khả dụng · [#${replyTo.messageId}]`));
     container.append(unavailable);
     return;
   }
   const button = createElement('button', 'reply-card');
   button.type = 'button';
-  button.append(document.createTextNode('↩ Trả lời '));
+  button.append(createSvgIcon('reply'));
+  button.append(document.createTextNode('Trả lời '));
   button.append(createElement('strong', '', `@${replyTo.authorName ?? 'unknown'}`));
-  button.append(document.createTextNode(`: "${replyTo.excerpt ?? ''}"`));
+  button.append(createElement('span', 'reply-excerpt', `: "${replyTo.excerpt ?? ''}"`));
   button.addEventListener('click', () => scrollToMessage(replyTo.messageId));
   container.append(button);
 }
 
 function renderMessage(message, exportId, bundle) {
-  const article = createElement('article', 'message-card');
+  const article = createElement('article', 'message-row');
   article.dataset.messageId = message.id;
   const header = createElement('div', 'message-header');
   header.append(createElement('span', 'author-name', message.author?.displayName ?? 'unknown'));
@@ -873,8 +1301,9 @@ function renderMessage(message, exportId, bundle) {
     const thread = (bundle.threads ?? []).find((item) => item.id === message.threadId);
     if (thread !== undefined) {
       const count = thread.messageCount ?? thread.messages?.length ?? 0;
-      const button = createElement('button', 'thread-open-button', `Mở thread: ${thread.name} (${formatCount(count)} tin)`);
+      const button = createElement('button', 'thread-open-button');
       button.type = 'button';
+      button.append(createSvgIcon('thread'), document.createTextNode(`Mở thread: ${thread.name} (${formatCount(count)} tin)`));
       button.addEventListener('click', () => {
         state.activeThreadId = thread.id;
         elements.threadSelect.value = thread.id;
@@ -895,7 +1324,7 @@ function renderMessages() {
   }
   const filtered = filterMessages(currentMessages(), currentFilters());
   if (filtered.length === 0) {
-    const empty = createElement('div', 'empty-state card');
+    const empty = createElement('div', 'empty-state');
     empty.append(createElement('h2', '', 'Không có tin nhắn khớp bộ lọc'));
     empty.append(createElement('p', '', 'Thử nới điều kiện tìm kiếm, tác giả hoặc bộ lọc media/reply.'));
     elements.messagesList.append(empty);
@@ -988,7 +1417,7 @@ async function copyFullMarkdown() {
     await copyTextToClipboard(await response.text());
     setMessage(elements.viewerActionMessage, 'Đã copy toàn bộ Markdown vào clipboard.', 'success');
   } catch (error) {
-    setMessage(elements.viewerActionMessage, error instanceof Error ? error.message : 'Không copy được Markdown', 'error');
+    setMessage(elements.viewerActionMessage, error instanceof Error ? error.message : 'Không copy được Markdown.', 'error');
   } finally {
     elements.copyFullMarkdownButton.disabled = false;
   }
@@ -1012,7 +1441,7 @@ async function copyFilteredMarkdown() {
     await copyTextToClipboard(markdown);
     setMessage(elements.viewerActionMessage, `Đã copy ${formatCount(filtered.length)} tin nhắn đang lọc dưới dạng Markdown.`, 'success');
   } catch (error) {
-    setMessage(elements.viewerActionMessage, error instanceof Error ? error.message : 'Không copy được Markdown', 'error');
+    setMessage(elements.viewerActionMessage, error instanceof Error ? error.message : 'Không copy được Markdown.', 'error');
   }
 }
 
@@ -1036,57 +1465,38 @@ function bindEvents() {
   elements.exportsRefreshButton.addEventListener('click', () => {
     void loadExports();
   });
-  elements.loadGuildsButton.addEventListener('click', () => {
-    void loadGuilds();
-  });
-  elements.loadDmsButton.addEventListener('click', () => {
-    void loadDms();
-  });
-  elements.guildFilterInput.addEventListener('input', renderGuildOptions);
-  elements.channelFilterInput.addEventListener('input', renderChannelOptions);
-  elements.dmFilterInput.addEventListener('input', renderDmOptions);
-  elements.guildSelect.addEventListener('change', () => {
-    const selected = state.guilds.find((guild) => guild.id === elements.guildSelect.value);
-    if (selected !== undefined) {
-      elements.guildManualInput.value = selected.id;
-    }
-    void loadChannelsForSelectedGuild();
-  });
-  elements.channelSelect.addEventListener('change', () => {
-    if (elements.channelSelect.value !== '') {
-      elements.channelManualInput.value = elements.channelSelect.value;
-      suggestOutputFromChannelName(channelNameFromSelect(elements.channelSelect));
-    }
-  });
+  elements.refreshSourcesButton.addEventListener('click', refreshCurrentSource);
+  elements.guildFilterInput.addEventListener('input', renderGuildList);
+  elements.channelFilterInput.addEventListener('input', renderChannelList);
+  elements.dmFilterInput.addEventListener('input', renderDmList);
+  elements.guildManualInput.addEventListener('input', syncManualGuild);
+  elements.channelManualInput.addEventListener('input', syncManualChannel);
   elements.outputNameInput.addEventListener('input', () => {
     state.outputNameTouched = elements.outputNameInput.value.trim() !== '';
   });
   elements.afterDateInput.addEventListener('change', () => syncDatetimeInput(elements.afterDateInput, elements.afterInput));
   elements.beforeDateInput.addEventListener('change', () => syncDatetimeInput(elements.beforeDateInput, elements.beforeInput));
-  elements.channelManualInput.addEventListener('input', () => {
-    if (!/^\d{15,25}$/u.test(elements.channelManualInput.value.trim())) {
-      suggestOutputFromChannelName(elements.channelManualInput.value);
-    }
-  });
-  elements.dmSelect.addEventListener('change', () => {
-    if (elements.dmSelect.value !== '') {
-      elements.dmManualInput.value = elements.dmSelect.value;
-      suggestOutputFromChannelName(channelNameFromSelect(elements.dmSelect));
-    }
-  });
-  elements.dmManualInput.addEventListener('input', () => {
-    if (!/^\d{15,25}$/u.test(elements.dmManualInput.value.trim())) {
-      suggestOutputFromChannelName(elements.dmManualInput.value);
-    }
-  });
-  for (const radio of document.querySelectorAll('input[name="sourceType"]')) {
-    radio.addEventListener('change', updateSourceMode);
+  for (const input of [elements.limitInput, elements.afterInput, elements.beforeInput]) {
+    input.addEventListener('input', markScopeCustom);
   }
+  for (const button of elements.scopePresetGroup.querySelectorAll('button[data-preset]')) {
+    button.addEventListener('click', () => applyScopePreset(button.dataset.preset));
+  }
+  for (const button of elements.mediaModeGroup.querySelectorAll('button[data-media]')) {
+    button.addEventListener('click', () => setMediaMode(button.dataset.media));
+  }
+  elements.includeThreadsInput.addEventListener('change', updateSelectionSummary);
+  elements.resumeInput.addEventListener('change', updateSelectionSummary);
+  elements.guildSourceButton.addEventListener('click', () => setSourceType('guild'));
+  elements.dmSourceButton.addEventListener('click', () => setSourceType('dm'));
   elements.crawlForm.addEventListener('submit', (event) => {
     void startCrawl(event);
   });
   elements.cancelCrawlButton.addEventListener('click', () => {
     void cancelCurrentJob();
+  });
+  elements.dismissProgressButton.addEventListener('click', () => {
+    elements.progressBanner.classList.add('hidden');
   });
   elements.openCompletedExportButton.addEventListener('click', () => {
     if (state.completedExportId !== undefined) {
@@ -1122,12 +1532,13 @@ function bindEvents() {
 
 async function initialize() {
   collectElements();
+  hydrateStaticIcons();
   bindEvents();
-  updateSourceMode();
   resetViewerFilters();
-  renderGuildOptions();
-  renderChannelOptions();
-  renderDmOptions();
+  setSourceType('guild');
+  renderPickers();
+  applyScopePreset('200');
+  setMediaMode('images');
   await Promise.allSettled([loadDoctor(), loadExports()]);
   await restoreRunningJob();
 }
