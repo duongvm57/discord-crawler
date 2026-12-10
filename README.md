@@ -1,8 +1,260 @@
 # discord-crawler
 
-Read-only CLI tool that connects to Windows Discord Desktop over Chrome DevTools Protocol (CDP), crawls message history with full conversation context (replies, threads, resolved mentions, embeds, forwards), downloads images locally during crawl, and exports Markdown and JSON for synthesis.
+Công cụ CLI chỉ đọc (read-only) kết nối tới ứng dụng Discord Desktop trên Windows qua Chrome DevTools Protocol (CDP), thu thập lịch sử hội thoại cùng đầy đủ ngữ cảnh, tải ảnh về máy ngay trong quá trình crawl, rồi xuất ra Markdown và JSON để đọc hoặc đưa vào LLM tổng hợp.
 
-## Documentation
+Phiên bản v1 giữ nguyên quan hệ reply ("ai reply ai"), threads, mentions đã resolve (`<@id>` thành `@displayName`, `<#id>` thành `#channel`), embeds và forwarded messages (`message_snapshots`). Công cụ cố ý bỏ qua `reactions` và không có bất kỳ thao tác ghi nào (`send`, `reply`, `react`, `edit`, `delete`).
 
-- [ARCHITECTURE.md](ARCHITECTURE.md) describes the system design, TypeScript contracts, CLI commands, export schema, and slice acceptance criteria.
-- [AGENTS.md](AGENTS.md) defines the repository workflow under `poteto-mode`.
+## Cơ chế hoạt động
+
+```text
+[CLI trên WSL2 hoặc Windows]
+        |
+        | 1. CDP HTTP /json/list + WebSocket (mặc định cổng 41829)
+        v
+[Discord Desktop (Electron trên Windows)]
+   ├── Network.requestWillBeSent -> bắt Authorization + X-* headers (chỉ giữ trong RAM)
+   └── Runtime.evaluate(window.fetch) -> gọi GET /api/v9/... trong ngữ cảnh trang Discord
+                                                |
+        +---------------------------------------+
+        v
+[Xử lý từng batch 100 tin nhắn]
+   ├── Media Downloader (p-limit) -> <out>/media/<msgId>_<idx>_<sanitizedName>
+   ├── Normalizer -> reply graph, resolved mentions, embeds, forwards (loại reactions)
+   ├── Checkpoint -> <out>/.checkpoint.json (atomic write, không chứa token)
+   └── Exporter -> <out>/messages.md, <out>/messages.json, <out>/threads/*.md
+```
+
+- **Giữ nguyên session thật.** Mọi request REST chạy bằng `window.fetch()` bên trong chính trang Discord đang đăng nhập, giữ nguyên TLS fingerprint và session của ứng dụng Desktop.
+- **Tự bắt auth ngay cả khi Discord đứng yên.** Nếu chưa thấy request nào sau khi bật CDP `Network`, client gửi tín hiệu `blur`/`focus`/`visibilitychange` theo chu kỳ nhẹ để Discord tự đẩy request nền mà không reload trang hay ngắt cuộc gọi thoại.
+- **Tải ảnh theo từng batch.** Ảnh và tệp đính kèm được tải xuống ngay sau mỗi batch phân trang thay vì đợi kết thúc crawl, tránh lỗi hết hạn Discord CDN signed URL.
+- **Chỉ khởi động lại Discord khi được yêu cầu.** Công cụ không tự đóng ứng dụng Discord đang chạy trừ khi người dùng truyền cờ `--restart` hoặc `--restart-discord`.
+
+## Yêu cầu môi trường
+
+- **Node.js `>=22.18.0`.** Dự án chạy TypeScript trực tiếp bằng native type stripping của Node 22 (`erasableSyntaxOnly: true`), không cần bước build.
+- **Discord Desktop trên Windows.** Ứng dụng cài ở vị trí chuẩn `%LOCALAPPDATA%\Discord\app-*\Discord.exe` và đã đăng nhập sẵn.
+- **Hệ điều hành chạy CLI.** Chạy trực tiếp trên Windows hoặc từ WSL2 (tự dò host theo thứ tự `--cdp-host` / `DISCORD_CDP_HOST`, `127.0.0.1`, rồi fallback IP Windows host từ bảng định tuyến hoặc `/etc/resolv.conf`).
+
+## Cài đặt
+
+```bash
+git clone https://github.com/duongvm57/discord-crawler.git
+cd discord-crawler
+npm install
+```
+
+Chạy trực tiếp bằng `node src/cli/index.ts <command>`. Nếu muốn dùng lệnh ngắn `discord-crawler` ở mọi thư mục, chạy một lần:
+
+```bash
+npm link
+```
+
+## Bắt đầu nhanh
+
+1. Khởi động lại Discord Desktop kèm cổng debug `41829` và kiểm tra khả năng bắt auth:
+
+   ```bash
+   node src/cli/index.ts doctor --restart
+   ```
+
+   Nếu Discord đã mở sẵn với cổng `41829`, bỏ cờ `--restart`:
+
+   ```bash
+   node src/cli/index.ts doctor
+   ```
+
+2. Liệt kê các server (guilds) và kênh (channels):
+
+   ```bash
+   node src/cli/index.ts guilds
+   node src/cli/index.ts channels --guild "Tên Server" --threads
+   ```
+
+3. Crawl một channel kèm tải ảnh và xuất cả Markdown lẫn JSON:
+
+   ```bash
+   node src/cli/index.ts crawl \
+     --guild "Tên Server" \
+     --channel "general" \
+     --out ./output/general
+   ```
+
+### Một số tình huống thường dùng
+
+Crawl nhanh 50 tin gần nhất (không quét threads):
+
+```bash
+node src/cli/index.ts crawl \
+  --guild "Tên Server" \
+  --channel "general" \
+  --limit 50 \
+  --no-threads \
+  --out ./output/smoke
+```
+
+Lọc theo khoảng thời gian (chấp nhận ISO 8601 hoặc Discord Snowflake ID):
+
+```bash
+node src/cli/index.ts crawl \
+  --guild "Tên Server" \
+  --channel "general" \
+  --after 2026-01-01T00:00:00Z \
+  --before 2026-02-01T00:00:00Z \
+  --out ./output/jan-2026
+```
+
+Chạy tiếp từ checkpoint để lấy tin mới (kể cả reply mới trong active threads) hoặc backfill phần còn thiếu mà không trùng tin:
+
+```bash
+node src/cli/index.ts crawl \
+  --guild "Tên Server" \
+  --channel "general" \
+  --out ./output/general \
+  --resume
+```
+
+Tải toàn bộ tệp đính kèm (`all`) hoặc chỉ lấy nội dung văn bản (`none`):
+
+```bash
+node src/cli/index.ts crawl --guild "Tên Server" --channel "general" --media all --out ./output/all-files
+node src/cli/index.ts crawl --guild "Tên Server" --channel "general" --media none --out ./output/text-only
+```
+
+Crawl kênh DM (bỏ `--guild`, truyền DM channel ID hoặc tên):
+
+```bash
+node src/cli/index.ts crawl --channel "<dm-channel-id-hoặc-tên>" --out ./output/dm
+```
+
+## Tra cứu lệnh CLI
+
+### `doctor`
+
+Kiểm tra kết nối CDP, khả năng tìm thấy trang Discord và trạng thái bắt `Authorization` trong RAM.
+
+| Flag | Mặc định | Mô tả |
+| --- | --- | --- |
+| `--cdp-host <host>` | Tự dò | Host CDP tường minh (ghi đè `DISCORD_CDP_HOST`). |
+| `--cdp-port <port>` | `41829` | Cổng CDP của Discord Desktop. |
+| `--restart` | `false` | Đóng Discord hiện tại và mở lại kèm `--remote-debugging-port`. |
+| `--json` | `false` | In báo cáo kiểm tra dạng JSON. |
+
+### `guilds`
+
+Liệt kê toàn bộ server (tên và ID) mà tài khoản đang đăng nhập có quyền truy cập.
+
+| Flag | Mặc định | Mô tả |
+| --- | --- | --- |
+| `--cdp-host <host>` | Tự dò | Host CDP tường minh. |
+| `--cdp-port <port>` | `41829` | Cổng CDP. |
+| `--restart-discord` | `false` | Khởi động lại Discord kèm cổng debug trước khi chạy. |
+| `--json` | `false` | In danh sách dạng JSON. |
+
+### `channels`
+
+Liệt kê danh sách channel (và tùy chọn threads) trong một guild.
+
+| Flag | Mặc định | Mô tả |
+| --- | --- | --- |
+| `--guild <name-or-id>` | Bắt buộc | Tên guild (không phân biệt hoa thường) hoặc Snowflake ID. |
+| `--threads` | `false` | Bao gồm active threads và archived threads. |
+| `--cdp-host <host>` | Tự dò | Host CDP tường minh. |
+| `--cdp-port <port>` | `41829` | Cổng CDP. |
+| `--restart-discord` | `false` | Khởi động lại Discord kèm cổng debug trước khi chạy. |
+| `--json` | `false` | In danh sách dạng JSON. |
+
+### `crawl`
+
+Crawl tin nhắn, tải media theo từng batch, lưu checkpoint và xuất Markdown/JSON.
+
+| Flag | Mặc định | Mô tả |
+| --- | --- | --- |
+| `--guild <name-or-id>` | Tùy chọn | Tên hoặc ID của guild. Bỏ qua khi crawl DM hoặc dùng channel ID trực tiếp. |
+| `--channel <name-or-id>` | Bắt buộc | Tên channel (hỗ trợ tiền tố `#`) hoặc Snowflake ID. |
+| `--out <dir>` | Bắt buộc | Thư mục lưu file xuất, media và checkpoint. |
+| `--format <format>` | `both` | Định dạng xuất: `both`, `md` hoặc `json`. |
+| `--media <mode>` | `images` | Chế độ tải tệp: `images` (chỉ ảnh), `all` (mọi tệp) hoặc `none`. |
+| `--no-threads` | `false` | Bỏ qua việc crawl threads gắn với channel. |
+| `--limit <n>` | Không giới hạn | Số tin nhắn tối đa cho channel chính và cho mỗi thread. |
+| `--after <iso-or-snowflake>` | Không | Chỉ lấy tin sau mốc ISO 8601 hoặc Snowflake ID. |
+| `--before <iso-or-snowflake>` | Không | Chỉ lấy tin trước mốc ISO 8601 hoặc Snowflake ID. |
+| `--resume` | `false` | Tiếp tục từ `.checkpoint.json` trong thư mục `--out`. |
+| `--media-concurrency <n>` | `4` | Số luồng tải media song song (`p-limit`). |
+| `--cdp-host <host>` | Tự dò | Host CDP tường minh. |
+| `--cdp-port <port>` | `41829` | Cổng CDP. |
+| `--restart-discord` | `false` | Khởi động lại Discord kèm cổng debug trước khi crawl. |
+
+## Cấu trúc dữ liệu xuất ra
+
+```text
+<out>/
+├── messages.md                   # Hội thoại sắp xếp cũ -> mới, tối ưu cho đọc và tổng hợp
+├── messages.json                 # CrawlExportBundle chuẩn cấu trúc
+├── .checkpoint.json              # Trạng thái phục vụ --resume (không lưu secrets)
+├── media/
+│   └── <msgId>_<idx>_<name>      # Ảnh/tệp đã tải local, chống path traversal
+└── threads/
+    └── <threadId>_<slug>.md      # File Markdown riêng cho từng thread đã crawl
+```
+
+Ví dụ một đoạn tin nhắn trong `messages.md`:
+
+```markdown
+### **Alice** (@alice) · 2026-12-09 14:10 · [#1580225180217905222]
+
+Báo cáo tuần này ở ảnh dưới.
+
+![report.png](media/1580225180217905222_0_report.png)
+
+### **Bob** (@bob) · 2026-12-09 14:12 · [#1580225564554436671]
+> ↩ Replying to **Alice** ([#1580225180217905222]): "Báo cáo tuần này ở ảnh dưới."
+
+Đã xem, phần chi phí rõ rồi.
+```
+
+## Nguyên tắc bảo mật
+
+- Header `Authorization`, `Cookie` và mọi `X-*` chỉ nằm trong private in-memory fields của CDP client và bị xóa khỏi bộ nhớ khi gọi `close()`.
+- Công cụ không ghi credentials ra ổ đĩa, `stdout`, `stderr`, `DoctorReport`, `.checkpoint.json`, `messages.json` hay `messages.md`.
+- Mọi thông báo lỗi, stack trace và `cause` lồng nhau đều đi qua bộ lọc `redactSensitiveText` trong `src/shared/errors.ts` (xử lý inline headers, JSON lồng nhiều lớp, chuỗi bị cắt ngang và token Discord).
+- `executeApi` chặn cứng mọi HTTP method khác `GET`.
+
+## Cấu trúc mã nguồn và kiểm thử
+
+```text
+src/
+├── shared/
+│   ├── types.ts                  # Contract types dùng chung giữa Core, Crawl và CLI
+│   ├── errors.ts                 # Error hierarchy và bộ redact tuyến tính
+│   └── index.ts
+├── core/
+│   ├── cdp-client.ts             # Host resolution, CDP attach, auth capture, in-page fetch
+│   ├── discord-api.ts            # Implement DiscordApiClient, retry 429/5xx, pagination
+│   ├── discord-launcher.ts       # Dò Discord.exe trên Windows/WSL2, opt-in restart, doctor
+│   └── index.ts
+├── crawl/
+│   ├── crawler.ts                # Engine phân trang, time window, threads, batch media
+│   ├── normalizer.ts             # Reply graph, mention resolution, embeds, forwards
+│   ├── checkpoint.ts             # Đọc/ghi atomic .checkpoint.json, chặn key nhạy cảm
+│   ├── target.ts                 # Resolve guild, channel, DM theo tên hoặc ID
+│   └── snowflake.ts              # Chuyển đổi ISO 8601 <-> Discord Snowflake (BigInt)
+├── media/
+│   └── downloader.ts             # Tải media song song, retry 429/5xx, timeout per-attempt
+├── export/
+│   ├── markdown.ts               # Xuất Markdown an toàn (escape metadata, link tương đối)
+│   └── json.ts                   # Xuất JSON CrawlExportBundle
+└── cli/
+    └── index.ts                  # CLI commands (doctor, guilds, channels, crawl)
+```
+
+Chạy kiểm tra kiểu và toàn bộ `143` unit tests (chạy hoàn toàn offline, không cần Discord thật):
+
+```bash
+npm run typecheck
+npm test
+```
+
+## Tài liệu liên quan
+
+- [ARCHITECTURE.md](ARCHITECTURE.md) trình bày thiết kế hệ thống, contract TypeScript, đặc tả CLI và tiêu chí chia slice.
+- [AGENTS.md](AGENTS.md) mô tả quy trình phát triển và điều phối agent theo `poteto-mode`.
