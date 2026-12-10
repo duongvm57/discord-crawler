@@ -249,15 +249,18 @@ function countMedia(bundleMessages: readonly NormalizedMessage[], threads: reado
 }
 
 function isForbiddenError(error: unknown): boolean {
-  if (error instanceof DiscordApiError) {
-    return error.code === 'API_FORBIDDEN' || error.status === 403;
+  return error instanceof DiscordApiError
+    && error.code === 'API_FORBIDDEN'
+    && (error.status === undefined || error.status === 403);
+}
+
+function isIgnorableArchivedThreadsError(error: unknown): boolean {
+  if (isForbiddenError(error)) {
+    return true;
   }
-  return typeof error === 'object'
-    && error !== null
-    && (
-      ('code' in error && error.code === 'API_FORBIDDEN')
-      || ('status' in error && error.status === 403)
-    );
+  return error instanceof DiscordApiError
+    && error.code === 'API_HTTP_ERROR'
+    && (error.status === 400 || error.status === 404);
 }
 
 function normalizeLimit(limit: number | undefined): number | undefined {
@@ -663,9 +666,15 @@ export async function crawlChannel(
       || target.channel.guildId === undefined;
     const canListServerThreads = !isDirectMessageTarget;
     if (canListServerThreads && target.guild !== undefined) {
-      const activeThreads = await client.listActiveGuildThreads(target.guild.id);
-      for (const thread of activeThreads) {
-        addThread(thread);
+      try {
+        const activeThreads = await client.listActiveGuildThreads(target.guild.id);
+        for (const thread of activeThreads) {
+          addThread(thread);
+        }
+      } catch (error) {
+        if (!isForbiddenError(error)) {
+          throw error;
+        }
       }
     }
 
@@ -677,7 +686,7 @@ export async function crawlChannel(
             addThread(thread);
           }
         } catch (error) {
-          if (!isForbiddenError(error)) {
+          if (!isIgnorableArchivedThreadsError(error)) {
             throw error;
           }
         }

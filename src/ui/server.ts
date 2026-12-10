@@ -2,7 +2,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { redactSensitiveText } from '../shared/errors.ts';
+import { DiscordApiError, redactSensitiveText } from '../shared/errors.ts';
 import type {
   CreateClientOptions,
   DiscordApiClient,
@@ -199,12 +199,22 @@ function pathSegments(url: URL): string[] {
 }
 
 function isForbidden(error: unknown): boolean {
-  return typeof error === 'object'
-    && error !== null
-    && (
-      ('code' in error && error.code === 'API_FORBIDDEN')
-      || ('status' in error && error.status === 403)
-    );
+  return error instanceof DiscordApiError
+    && error.code === 'API_FORBIDDEN'
+    && (error.status === undefined || error.status === 403);
+}
+
+function isIgnorableArchivedThreadsError(error: unknown): boolean {
+  if (isForbidden(error)) {
+    return true;
+  }
+  return error instanceof DiscordApiError
+    && error.code === 'API_HTTP_ERROR'
+    && (error.status === 400 || error.status === 404);
+}
+
+function supportsArchivedThreads(channel: DiscordChannel): boolean {
+  return channel.type === 0 || channel.type === 5 || channel.type === 15 || channel.type === 16;
 }
 
 interface RequestContext {
@@ -274,17 +284,26 @@ async function listChannelsWithThreads(
     }
   };
 
-  for (const thread of await client.listActiveGuildThreads(guildId)) {
-    addThread(thread);
+  try {
+    for (const thread of await client.listActiveGuildThreads(guildId)) {
+      addThread(thread);
+    }
+  } catch (error) {
+    if (!isForbidden(error)) {
+      throw error;
+    }
   }
   for (const channel of channels) {
+    if (!supportsArchivedThreads(channel)) {
+      continue;
+    }
     for (const kind of ['public', 'private'] as const) {
       try {
         for (const thread of await client.listArchivedThreads(channel.id, kind)) {
           addThread(thread);
         }
       } catch (error) {
-        if (!isForbidden(error)) {
+        if (!isIgnorableArchivedThreadsError(error)) {
           throw error;
         }
       }

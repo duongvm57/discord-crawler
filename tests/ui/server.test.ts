@@ -4,6 +4,7 @@ import { request as httpRequest } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DiscordApiError } from '../../src/shared/errors.ts';
 import type {
   CrawlExportBundle,
   CreateClientOptions,
@@ -237,7 +238,7 @@ test('doctor, guilds, channels with threads, and DMs use injected clients and cl
           if (channelId === '100000000000000010' && kind === 'public') {
             return [archived, active];
           }
-          throw Object.assign(new Error('forbidden'), { code: 'API_FORBIDDEN', status: 403 });
+          throw new DiscordApiError('API_FORBIDDEN', 'forbidden', { status: 403 });
         },
       });
       fixtureClients.push(record);
@@ -282,6 +283,70 @@ test('doctor, guilds, channels with threads, and DMs use injected clients and cl
   assert.equal(fixtureClients.length > 0, true);
   assert.equal(fixtureClients.every((client) => client.closed()), true);
   assert.equal(fixtureClientOptions.every((options) => options?.host === '10.0.0.2' && options.port === 41829), true);
+});
+
+test('channels with threads tolerates active 403 and skips archived scans for unsupported channel types', async (t) => {
+  const archived = { id: '100000000000000102', name: 'archived-thread', type: 11, parentId: '100000000000000010' };
+  const archivedCalls: Array<{ channelId: string; kind: 'public' | 'private' }> = [];
+  const fixture = await startFixture(t, {
+    createClient: async () => mockClient({
+      listGuildChannels: async () => [
+        { id: '100000000000000010', name: 'general', type: 0 },
+        { id: '100000000000000011', name: 'announcements', type: 5 },
+        { id: '100000000000000012', name: 'category', type: 4 },
+        { id: '100000000000000013', name: 'voice', type: 2 },
+        { id: '100000000000000014', name: 'forum', type: 15 },
+        { id: '100000000000000015', name: 'media', type: 16 },
+        { id: '100000000000000016', name: 'stage', type: 13 },
+      ],
+      listActiveGuildThreads: async () => {
+        throw new DiscordApiError('API_FORBIDDEN', 'active threads forbidden', { status: 403 });
+      },
+      listArchivedThreads: async (channelId, kind = 'public') => {
+        archivedCalls.push({ channelId, kind });
+        if (channelId === '100000000000000010' && kind === 'public') {
+          return [archived];
+        }
+        if (kind === 'private') {
+          throw new DiscordApiError('API_FORBIDDEN', 'private archived threads forbidden', { status: 403 });
+        }
+        throw new DiscordApiError('API_HTTP_ERROR', 'archived threads unavailable', { status: 404 });
+      },
+    }).client,
+  });
+
+  const response = await fetch(`${fixture.server.url}/api/guilds/100000000000000001/channels?threads=1`);
+  const payload = await response.json() as {
+    channels: Array<{ id: string; type: number }>;
+    threads: Array<{ id: string }>;
+  };
+
+  assert.equal(response.status, 200);
+  assert.equal(payload.channels.length, 7);
+  assert.deepEqual(payload.threads.map((thread) => thread.id), [archived.id]);
+  for (const unsupportedId of ['100000000000000012', '100000000000000013', '100000000000000016']) {
+    assert.equal(archivedCalls.some((call) => call.channelId === unsupportedId), false);
+  }
+  for (const supportedId of ['100000000000000010', '100000000000000011', '100000000000000014', '100000000000000015']) {
+    assert.equal(archivedCalls.filter((call) => call.channelId === supportedId).length, 2);
+  }
+});
+
+test('channels with threads does not swallow active threads 401', async (t) => {
+  const fixture = await startFixture(t, {
+    createClient: async () => mockClient({
+      listActiveGuildThreads: async () => {
+        throw new DiscordApiError('API_FORBIDDEN', 'Discord trả về 401 Unauthorized', { status: 401 });
+      },
+    }).client,
+  });
+
+  const response = await fetch(`${fixture.server.url}/api/guilds/100000000000000001/channels?threads=1`);
+  const payload = await response.json() as { error: { code: string; message: string } };
+
+  assert.equal(response.status, 500);
+  assert.equal(payload.error.code, 'INTERNAL_ERROR');
+  assert.match(payload.error.message, /401 Unauthorized/u);
 });
 
 test('POST routes reject hostile Origin and Host headers and validate JSON body boundaries', async (t) => {

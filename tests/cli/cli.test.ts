@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { DiscordApiError } from '../../src/shared/errors.ts';
 import type {
   CrawlExportBundle,
   CrawlOptions,
@@ -187,7 +188,7 @@ test('CLI channels tolerates forbidden archived thread listing', async () => {
   const io = capture();
   const fixture = mockClient({
     listArchivedThreads: async (): Promise<DiscordThread[]> => {
-      throw { code: 'API_FORBIDDEN', status: 403 };
+      throw new DiscordApiError('API_FORBIDDEN', 'archived threads forbidden', { status: 403 });
     },
   });
 
@@ -210,6 +211,90 @@ test('CLI channels tolerates forbidden archived thread listing', async () => {
   assert.ok(rows.some((row) => row.kind === 'channel' && row.name === 'general'));
   assert.ok(rows.some((row) => row.kind === 'thread' && row.name === 'active-thread'));
   assert.equal(io.stderr(), '');
+});
+
+test('CLI channels tolerates active threads 403 and skips archived scans for unsupported channel types', async () => {
+  const io = capture();
+  const archivedThread: DiscordThread = {
+    id: '100000000000000102',
+    name: 'archived-thread',
+    type: 11,
+    parentId: '100000000000000010',
+  };
+  const archivedCalls: Array<{ channelId: string; kind: 'public' | 'private' }> = [];
+  const fixture = mockClient({
+    listGuildChannels: async () => [
+      { id: '100000000000000010', name: 'general', type: 0 },
+      { id: '100000000000000011', name: 'announcements', type: 5 },
+      { id: '100000000000000012', name: 'category', type: 4 },
+      { id: '100000000000000013', name: 'voice', type: 2 },
+      { id: '100000000000000014', name: 'forum', type: 15 },
+      { id: '100000000000000015', name: 'media', type: 16 },
+    ],
+    listActiveGuildThreads: async (): Promise<DiscordThread[]> => {
+      throw new DiscordApiError('API_FORBIDDEN', 'active threads forbidden', { status: 403 });
+    },
+    listArchivedThreads: async (channelId, kind = 'public'): Promise<DiscordThread[]> => {
+      archivedCalls.push({ channelId, kind });
+      if (channelId === '100000000000000010' && kind === 'public') {
+        return [archivedThread];
+      }
+      throw new DiscordApiError('API_HTTP_ERROR', 'archived threads unavailable', { status: 404 });
+    },
+  });
+
+  await runCli([
+    'node',
+    'discord-crawler',
+    'channels',
+    '--guild',
+    'product team',
+    '--threads',
+    '--json',
+  ], {
+    stdout: io.writeStdout,
+    stderr: io.writeStderr,
+    createClient: async () => fixture.client,
+  });
+
+  const rows = JSON.parse(io.stdout()) as Array<{ kind: string; name: string }>;
+  assert.equal(process.exitCode, 0);
+  assert.ok(rows.some((row) => row.kind === 'channel' && row.name === 'general'));
+  assert.ok(rows.some((row) => row.kind === 'thread' && row.name === 'archived-thread'));
+  for (const unsupportedId of ['100000000000000012', '100000000000000013']) {
+    assert.equal(archivedCalls.some((call) => call.channelId === unsupportedId), false);
+  }
+  for (const supportedId of ['100000000000000010', '100000000000000011', '100000000000000014', '100000000000000015']) {
+    assert.equal(archivedCalls.filter((call) => call.channelId === supportedId).length, 2);
+  }
+  assert.equal(io.stderr(), '');
+});
+
+test('CLI channels does not swallow active threads 401', async () => {
+  const io = capture();
+  const fixture = mockClient({
+    listActiveGuildThreads: async (): Promise<DiscordThread[]> => {
+      throw new DiscordApiError('API_FORBIDDEN', 'Discord trả về 401 Unauthorized', { status: 401 });
+    },
+  });
+
+  await runCli([
+    'node',
+    'discord-crawler',
+    'channels',
+    '--guild',
+    'product team',
+    '--threads',
+    '--json',
+  ], {
+    stdout: io.writeStdout,
+    stderr: io.writeStderr,
+    createClient: async () => fixture.client,
+  });
+
+  assert.equal(process.exitCode, 1);
+  assert.equal(io.stdout(), '');
+  assert.match(io.stderr(), /401 Unauthorized/u);
 });
 
 test('CLI crawl builds crawl options, writes requested exports, and closes client', async (t) => {

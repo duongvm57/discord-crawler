@@ -530,13 +530,13 @@ async function loadChannelsForGuild(guildId, sequence) {
   state.guildThreads = [];
   renderChannelList();
   try {
-    const data = await apiJson(`/api/guilds/${encodePath(guildId)}/channels?threads=1`);
+    const data = await apiJson(`/api/guilds/${encodePath(guildId)}/channels`);
     if (sequence !== state.channelsRequestSeq) {
       return;
     }
     state.guildChannels = Array.isArray(data.channels) ? data.channels : [];
     state.guildThreads = Array.isArray(data.threads) ? data.threads : [];
-    setMessage(elements.crawlFormMessage, `Đã tải ${formatCount(state.guildChannels.length)} channels và ${formatCount(state.guildThreads.length)} threads.`, 'success');
+    setMessage(elements.crawlFormMessage, `Đã tải ${formatCount(state.guildChannels.length)} channels.`, 'success');
   } catch (error) {
     if (sequence !== state.channelsRequestSeq) {
       return;

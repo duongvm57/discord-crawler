@@ -77,6 +77,7 @@ function queryMessages(
 function mockClient(input: {
   messagesByChannel: Record<string, DiscordRawMessage[]>;
   activeThreads?: DiscordThread[];
+  activeThreadsError?: unknown;
   archivedPublicThreads?: DiscordThread[];
   privateArchivedError?: unknown;
   onFetch?: (channelId: string, params: FetchMessagesParams | undefined, callCount: number) => void | Promise<void>;
@@ -88,7 +89,12 @@ function mockClient(input: {
       listGuilds: async () => [guild],
       listGuildChannels: async (guildId: string) => guildId === guild.id ? [channel] : [],
       listDmChannels: async () => [],
-      listActiveGuildThreads: async () => input.activeThreads ?? [],
+      listActiveGuildThreads: async () => {
+        if (input.activeThreadsError !== undefined) {
+          throw input.activeThreadsError;
+        }
+        return input.activeThreads ?? [];
+      },
       listArchivedThreads: async (_channelId: string, kind?: 'public' | 'private') => {
         if (kind === 'private' && input.privateArchivedError !== undefined) {
           throw input.privateArchivedError;
@@ -320,6 +326,69 @@ test('crawler deduplicates active, archived, and message-created threads and tol
   assert.equal(firstThread.messages[0]?.content, 'older thread reply');
   const secondThread = bundle.threads.find((thread) => thread.id === threadTwo.id);
   assert.equal(secondThread?.messages.length, 1);
+});
+
+test('crawler tolerates active threads 403 and still crawls archived plus message-created threads', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const messageCreatedThread: DiscordThread = {
+    id: '100000000000000101',
+    name: 'message-created-thread',
+    type: 11,
+    parentId: channel.id,
+  };
+  const archivedThread: DiscordThread = {
+    id: '100000000000000102',
+    name: 'archived-thread',
+    type: 11,
+    parentId: channel.id,
+    archived: true,
+  };
+  const parent = rawMessage(1, {
+    thread: {
+      id: messageCreatedThread.id,
+      name: messageCreatedThread.name,
+      type: messageCreatedThread.type,
+      parent_id: channel.id,
+      message_count: 1,
+    },
+  });
+  const { client } = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [messageCreatedThread.id]: [{ ...rawMessage(2), id: snowflake(51), channel_id: messageCreatedThread.id }],
+      [archivedThread.id]: [{ ...rawMessage(3), id: snowflake(61), channel_id: archivedThread.id }],
+    },
+    activeThreadsError: new DiscordApiError('API_FORBIDDEN', 'active threads forbidden', { status: 403 }),
+    archivedPublicThreads: [archivedThread],
+  });
+
+  const bundle = await crawlChannel(client, crawlOptions(outputDir, { includeThreads: true }));
+
+  assert.equal(bundle.threads.length, 2);
+  const created = bundle.threads.find((thread) => thread.id === messageCreatedThread.id);
+  assert.equal(created?.parentMessageId, parent.id);
+  assert.equal(created?.messages.length, 1);
+  const archived = bundle.threads.find((thread) => thread.id === archivedThread.id);
+  assert.equal(archived?.messages.length, 1);
+});
+
+test('crawler does not swallow active threads 401', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const unauthorized = new DiscordApiError('API_FORBIDDEN', 'Discord trả về 401 Unauthorized', { status: 401 });
+  const { client } = mockClient({
+    messagesByChannel: { [channel.id]: [rawMessage(1)] },
+    activeThreadsError: unauthorized,
+  });
+
+  await assert.rejects(
+    crawlChannel(client, crawlOptions(outputDir, { includeThreads: true })),
+    (error) => {
+      assert.equal(error, unauthorized);
+      return true;
+    },
+  );
 });
 
 test('resume with --no-threads omits threads from export without deleting checkpointed thread state', async (t) => {
