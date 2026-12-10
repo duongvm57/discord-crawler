@@ -689,6 +689,93 @@ test('thread interrupted by limit stays incomplete and resume backfills older hi
   assert.equal(secondCheckpoint.threads?.[0]?.completed, true);
 });
 
+test('bounded thread resume only completes after backward backfill is exhausted', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const thread: DiscordThread = {
+    id: '100000000000000101',
+    name: 'bounded-backfill-thread',
+    type: 11,
+    parentId: channel.id,
+  };
+  const reply = (index: number): DiscordRawMessage => ({
+    ...rawMessage(index),
+    id: snowflake(index),
+    channel_id: thread.id,
+    content: `t${index}`,
+  });
+  const initialReplies = [51, 52, 53, 54].map(reply);
+  const first = mockClient({
+    messagesByChannel: {
+      [channel.id]: [],
+      [thread.id]: initialReplies,
+    },
+    activeThreads: [thread],
+  });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    after: snowflake(50),
+    before: snowflake(60),
+    limit: 1,
+  }));
+  assert.deepEqual(firstBundle.threads[0]?.messages.map((message) => message.content), ['t54']);
+
+  const second = mockClient({
+    messagesByChannel: {
+      [channel.id]: [],
+      [thread.id]: initialReplies,
+    },
+    activeThreads: [thread],
+  });
+  const secondBundle = await crawlChannel(second.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    after: snowflake(50),
+    before: snowflake(60),
+    limit: 2,
+    resume: true,
+  }));
+  assert.deepEqual(secondBundle.threads[0]?.messages.map((message) => message.content), ['t53', 't54']);
+  const secondCheckpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    threads?: Array<{ completed?: boolean }>;
+  };
+  assert.equal(secondCheckpoint.threads?.[0]?.completed, false);
+  const secondThreadParams = second.fetchCalls
+    .filter((call) => call.channelId === thread.id)
+    .map((call) => call.params);
+  assert.deepEqual(secondThreadParams, [{ limit: 1, before: snowflake(54) }]);
+
+  const third = mockClient({
+    messagesByChannel: {
+      [channel.id]: [],
+      [thread.id]: [...initialReplies, reply(55)],
+    },
+    activeThreads: [thread],
+  });
+  const thirdBundle = await crawlChannel(third.client, crawlOptions(outputDir, {
+    includeThreads: true,
+    after: snowflake(50),
+    before: snowflake(60),
+    limit: 10,
+    resume: true,
+  }));
+  assert.deepEqual(
+    thirdBundle.threads[0]?.messages.map((message) => message.content),
+    ['t51', 't52', 't53', 't54', 't55'],
+  );
+  const thirdThreadParams = third.fetchCalls
+    .filter((call) => call.channelId === thread.id)
+    .map((call) => call.params);
+  assert.deepEqual(thirdThreadParams, [
+    { limit: 8, before: snowflake(53) },
+    { limit: 6, after: snowflake(54) },
+  ]);
+  const thirdCheckpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    threads?: Array<{ completed?: boolean }>;
+  };
+  assert.equal(thirdCheckpoint.threads?.[0]?.completed, true);
+});
+
 test('resume with after window and increased limit continues forward without counting checkpointed messages', async (t) => {
   const outputDir = await tempDirectory();
   t.after(async () => rm(outputDir, { recursive: true, force: true }));
@@ -869,6 +956,80 @@ test('resume with mixed after-before window and increased limit continues backwa
   assert.deepEqual(resumed.messages.map((message) => message.content), ['m2', 'm3', 'm4', 'm5']);
   assert.equal(second.fetchCalls[0]?.params?.before, snowflake(4));
   assert.equal(second.fetchCalls[0]?.params?.after, undefined);
+});
+
+test('resume inside a closed after-before window polls newer messages without refetching the checkpointed range', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const checkpointedMessages = Array.from({ length: 10 }, (_, index) => ({
+    ...rawMessage(index + 1),
+    content: `day ${index + 1}`,
+  }));
+  const first = mockClient({ messagesByChannel: { [channel.id]: checkpointedMessages } });
+
+  await crawlChannel(first.client, crawlOptions(outputDir, {
+    after: snowflake(0),
+    before: snowflake(20),
+  }));
+
+  const lateMessage = { ...rawMessage(12), content: 'day 12' };
+  const second = mockClient({
+    messagesByChannel: { [channel.id]: [...checkpointedMessages, lateMessage] },
+  });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    after: snowflake(0),
+    before: snowflake(20),
+    resume: true,
+  }));
+
+  assert.deepEqual(
+    resumed.messages.map((message) => message.content),
+    [...Array.from({ length: 10 }, (_, index) => `day ${index + 1}`), 'day 12'],
+  );
+  const mainParams = second.fetchCalls
+    .filter((call) => call.channelId === channel.id)
+    .map((call) => call.params);
+  assert.deepEqual(mainParams, [
+    { limit: 100, before: snowflake(1) },
+    { limit: 100, after: snowflake(10) },
+  ]);
+});
+
+test('resume with an expanded earlier after backfills the older gap and polls newer messages without overlap', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const initiallyVisibleMessages = Array.from({ length: 30 }, (_, index) => ({
+    ...rawMessage(index + 31),
+    content: `m${index + 31}`,
+  }));
+  const first = mockClient({ messagesByChannel: { [channel.id]: initiallyVisibleMessages } });
+
+  const firstBundle = await crawlChannel(first.client, crawlOptions(outputDir, {
+    after: snowflake(30),
+  }));
+  assert.equal(firstBundle.messageCount, 30);
+
+  const expandedMessages = Array.from({ length: 56 }, (_, index) => ({
+    ...rawMessage(index + 10),
+    content: `m${index + 10}`,
+  }));
+  const second = mockClient({ messagesByChannel: { [channel.id]: expandedMessages } });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, {
+    after: snowflake(5),
+    resume: true,
+  }));
+
+  assert.deepEqual(
+    resumed.messages.map((message) => message.id),
+    Array.from({ length: 56 }, (_, index) => snowflake(index + 10)),
+  );
+  const mainParams = second.fetchCalls
+    .filter((call) => call.channelId === channel.id)
+    .map((call) => call.params);
+  assert.deepEqual(mainParams, [
+    { limit: 100, after: snowflake(60) },
+    { limit: 100, before: snowflake(31) },
+  ]);
 });
 
 test('crawler emits resolving, channel, media, and thread progress updates', async (t) => {

@@ -316,19 +316,49 @@ function windowFromOptions(options: CrawlOptions): PaginationWindow {
   return window;
 }
 
-function continuationWindow(
+function continuationWindows(
   options: CrawlOptions,
   oldestMessageId: string,
   newestMessageId: string,
-): PaginationWindow {
-  if (windowDirection(options.after, options.before) === 'forward') {
-    return { after: newestMessageId };
+): PaginationWindow[] {
+  const range = resolvedRange(options.after, options.before);
+  const windows: PaginationWindow[] = [];
+  const forwardWindow: PaginationWindow = {
+    after: newestMessageId,
+    direction: 'forward',
+  };
+  if (options.before !== undefined) {
+    forwardWindow.before = options.before;
   }
-  const window: PaginationWindow = { before: oldestMessageId };
+  const backwardWindow: PaginationWindow = {
+    before: oldestMessageId,
+    direction: 'backward',
+  };
   if (options.after !== undefined) {
-    window.after = options.after;
+    backwardWindow.after = options.after;
   }
-  return window;
+
+  const canScanForward = range.before === undefined || compareSnowflakes(newestMessageId, range.before) < 0;
+  const canScanBackward = range.after === undefined || compareSnowflakes(range.after, oldestMessageId) < 0;
+  const pushForward = (): void => {
+    if (canScanForward) {
+      windows.push(forwardWindow);
+    }
+  };
+  const pushBackward = (): void => {
+    if (canScanBackward) {
+      windows.push(backwardWindow);
+    }
+  };
+
+  if (windowDirection(options.after, options.before) === 'forward') {
+    pushForward();
+    pushBackward();
+  } else {
+    pushBackward();
+    pushForward();
+  }
+  return windows;
 }
 
 function completedThreadForwardWindow(options: CrawlOptions, newestMessageId: string): PaginationWindow | undefined {
@@ -634,16 +664,17 @@ export async function crawlChannel(
     if (state.oldestMessageId === undefined && state.newestMessageId === undefined) {
       await consumeMainWindow({});
     }
-  } else {
-    let initialWindow = windowFromOptions(options);
-    if (
-      checkpointMessages.length > 0
-      && state.oldestMessageId !== undefined
-      && state.newestMessageId !== undefined
-    ) {
-      initialWindow = continuationWindow(options, state.oldestMessageId, state.newestMessageId);
+  } else if (
+    checkpointMessages.length > 0
+    && state.oldestMessageId !== undefined
+    && state.newestMessageId !== undefined
+    && (options.after !== undefined || options.before !== undefined)
+  ) {
+    for (const window of continuationWindows(options, state.oldestMessageId, state.newestMessageId)) {
+      await consumeMainWindow(window);
     }
-    await consumeMainWindow(initialWindow);
+  } else {
+    await consumeMainWindow(windowFromOptions(options));
   }
 
   emitStateProgress('crawling_channel', 'Finished crawling channel messages.');
@@ -773,11 +804,22 @@ export async function crawlChannel(
         const newerResult = await consumeThreadWindow({ after: newest });
         const olderResult = await consumeThreadWindow({ before: oldest });
         exhausted = newerResult.exhausted && olderResult.exhausted;
+      } else if (
+        oldest !== undefined
+        && newest !== undefined
+        && (options.after !== undefined || options.before !== undefined)
+      ) {
+        const windows = continuationWindows(options, oldest, newest);
+        let backwardExhausted = !windows.some((window) => window.direction === 'backward');
+        for (const window of windows) {
+          const result = await consumeThreadWindow(window);
+          if (window.direction === 'backward') {
+            backwardExhausted = result.exhausted;
+          }
+        }
+        exhausted = backwardExhausted;
       } else {
-        const window = oldest !== undefined && newest !== undefined
-          ? continuationWindow(options, oldest, newest)
-          : windowFromOptions(options);
-        exhausted = (await consumeThreadWindow(window)).exhausted;
+        exhausted = (await consumeThreadWindow(windowFromOptions(options))).exhausted;
       }
 
       if (exhausted) {
