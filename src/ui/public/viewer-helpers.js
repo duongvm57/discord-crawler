@@ -273,6 +273,7 @@ export function resolveCrawlPreset(presetId, nowMs = Date.now()) {
 }
 
 const DISCORD_EPOCH_MS = 1420070400000;
+const DISCORD_EPOCH_ERROR = 'Ngày phải từ 2015-01-01 trở đi (mốc Discord epoch).';
 const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/u;
 
 function makeLocalDate(year, month, day) {
@@ -329,6 +330,9 @@ export function resolveDateRangeBounds(fromDateStr, toDateStr) {
   if (from.invalid === true || to.invalid === true) {
     return { invalid: true, error: 'Ngày không hợp lệ, dùng định dạng YYYY-MM-DD.' };
   }
+  if ((from.empty !== true && from.year < 2015) || (to.empty !== true && to.year < 2015)) {
+    return { invalid: true, error: DISCORD_EPOCH_ERROR };
+  }
   if (fromText !== '' && toText !== '' && fromText > toText) {
     return { invalid: true, error: 'Từ ngày không được lớn hơn Đến ngày.' };
   }
@@ -339,6 +343,9 @@ export function resolveDateRangeBounds(fromDateStr, toDateStr) {
   }
   if (to.empty !== true) {
     const endMs = makeLocalDate(to.year, to.month, to.day + 1).getTime();
+    if (endMs <= DISCORD_EPOCH_MS) {
+      return { invalid: true, error: DISCORD_EPOCH_ERROR };
+    }
     result.before = new Date(endMs).toISOString();
   }
   return result;

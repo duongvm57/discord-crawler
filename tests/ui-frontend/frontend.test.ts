@@ -266,6 +266,24 @@ test('resolveDateRangeBounds báo lỗi rõ khi thiếu ngày, sai định dạn
   });
 });
 
+test('resolveDateRangeBounds chặn ngày trước Discord epoch nhưng giữ 2015-01-01 hợp lệ', () => {
+  assert.deepEqual(resolveDateRangeBounds('2014-01-01', '2014-01-31'), {
+    invalid: true,
+    error: 'Ngày phải từ 2015-01-01 trở đi (mốc Discord epoch).',
+  });
+  assert.deepEqual(resolveDateRangeBounds('2014-12-31', ''), {
+    invalid: true,
+    error: 'Ngày phải từ 2015-01-01 trở đi (mốc Discord epoch).',
+  });
+  const valid = resolveDateRangeBounds('2015-01-01', '2015-01-31');
+  if (valid.invalid) {
+    assert.fail('2015-01-01 phải là ngày hợp lệ');
+  }
+  const discordEpochMs = Date.parse('2015-01-01T00:00:00.000Z');
+  assert.equal(Date.parse(valid.after ?? '') >= discordEpochMs, true);
+  assert.equal(Date.parse(valid.before ?? '') >= discordEpochMs, true);
+});
+
 test('monthDateRange xử lý đúng tháng nhuận, không nhuận và tháng 31 ngày', () => {
   assert.deepEqual(monthDateRange(2024, 2), { from: '2024-02-01', to: '2024-02-29' });
   assert.deepEqual(monthDateRange(2025, 2), { from: '2025-02-01', to: '2025-02-28' });
@@ -470,8 +488,8 @@ test('crawl workspace dùng progressive disclosure và progress banner hidden kh
   assert.match(html, /data-preset="200">200 tin/u);
   assert.match(html, /data-preset="range">Từ – Đến/u);
   assert.match(html, /id="dateRangePanel" class="date-range-panel hidden"/u);
-  assert.match(html, /id="rangeFromInput" type="date"/u);
-  assert.match(html, /id="rangeToInput" type="date"/u);
+  assert.match(html, /id="rangeFromInput" type="date" min="2015-01-01"/u);
+  assert.match(html, /id="rangeToInput" type="date" min="2015-01-01"/u);
   assert.match(html, /aria-label="Lùi 1 tháng"/u);
   assert.match(html, /aria-label="Tiến 1 tháng"/u);
   assert.match(html, /data-icon="chevron-left"/u);
