@@ -272,6 +272,207 @@ export function resolveCrawlPreset(presetId, nowMs = Date.now()) {
   return undefined;
 }
 
+const DISCORD_EPOCH_MS = 1420070400000;
+const DATE_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/u;
+
+function makeLocalDate(year, month, day) {
+  const date = new Date(0);
+  date.setFullYear(year, month - 1, day);
+  date.setHours(0, 0, 0, 0);
+  return date;
+}
+
+function formatDateInputValue(year, month, day) {
+  return `${String(year).padStart(4, '0')}-${pad2(month)}-${pad2(day)}`;
+}
+
+function parseDateInputValue(value) {
+  const text = asText(value).trim();
+  if (text === '') {
+    return { empty: true };
+  }
+  const match = DATE_INPUT_PATTERN.exec(text);
+  if (match === null) {
+    return { invalid: true };
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const date = makeLocalDate(year, month, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) {
+    return { invalid: true };
+  }
+  return { empty: false, invalid: false, text, year, month, day };
+}
+
+function daysInMonth(year, month) {
+  return makeLocalDate(year, month + 1, 0).getDate();
+}
+
+function shiftYearMonth(year, month, delta) {
+  const monthIndex = year * 12 + month - 1 + delta;
+  const targetYear = Math.floor(monthIndex / 12);
+  return {
+    year: targetYear,
+    month: monthIndex - targetYear * 12 + 1,
+  };
+}
+
+export function resolveDateRangeBounds(fromDateStr, toDateStr) {
+  const fromText = asText(fromDateStr).trim();
+  const toText = asText(toDateStr).trim();
+  if (fromText === '' && toText === '') {
+    return { invalid: true, error: 'Chọn ít nhất Từ ngày hoặc Đến ngày.' };
+  }
+  const from = parseDateInputValue(fromText);
+  const to = parseDateInputValue(toText);
+  if (from.invalid === true || to.invalid === true) {
+    return { invalid: true, error: 'Ngày không hợp lệ, dùng định dạng YYYY-MM-DD.' };
+  }
+  if (fromText !== '' && toText !== '' && fromText > toText) {
+    return { invalid: true, error: 'Từ ngày không được lớn hơn Đến ngày.' };
+  }
+  const result = { invalid: false };
+  if (from.empty !== true) {
+    const startMs = makeLocalDate(from.year, from.month, from.day).getTime();
+    result.after = new Date(Math.max(DISCORD_EPOCH_MS, startMs - 1)).toISOString();
+  }
+  if (to.empty !== true) {
+    const endMs = makeLocalDate(to.year, to.month, to.day + 1).getTime();
+    result.before = new Date(endMs).toISOString();
+  }
+  return result;
+}
+
+export function monthDateRange(year, month) {
+  const normalizedYear = Number(year);
+  const normalizedMonth = Number(month);
+  if (!Number.isInteger(normalizedYear) || !Number.isInteger(normalizedMonth) || normalizedMonth < 1 || normalizedMonth > 12) {
+    return undefined;
+  }
+  return {
+    from: formatDateInputValue(normalizedYear, normalizedMonth, 1),
+    to: formatDateInputValue(normalizedYear, normalizedMonth, daysInMonth(normalizedYear, normalizedMonth)),
+  };
+}
+
+function shiftDateInputValue(value, delta) {
+  const parsed = parseDateInputValue(value);
+  if (parsed.empty === true || parsed.invalid === true) {
+    return undefined;
+  }
+  const target = shiftYearMonth(parsed.year, parsed.month, delta);
+  const day = Math.min(parsed.day, daysInMonth(target.year, target.month));
+  return formatDateInputValue(target.year, target.month, day);
+}
+
+export function shiftDateRangeByMonth(fromDateStr, toDateStr, delta) {
+  if (!Number.isInteger(delta)) {
+    return undefined;
+  }
+  const fromText = asText(fromDateStr).trim();
+  const toText = asText(toDateStr).trim();
+  if (fromText === '' && toText === '') {
+    return undefined;
+  }
+  const from = fromText === '' ? '' : shiftDateInputValue(fromText, delta);
+  const to = toText === '' ? '' : shiftDateInputValue(toText, delta);
+  if (from === undefined || to === undefined) {
+    return undefined;
+  }
+  return { from, to };
+}
+
+export function formatRangeSuffix(fromDateStr, toDateStr) {
+  const fromText = asText(fromDateStr).trim();
+  const toText = asText(toDateStr).trim();
+  const from = parseDateInputValue(fromText);
+  const to = parseDateInputValue(toText);
+  const fromValid = from.empty !== true && from.invalid !== true;
+  const toValid = to.empty !== true && to.invalid !== true;
+  if (fromValid && toValid) {
+    if (from.year === to.year && from.month === to.month && from.day === 1 && to.day === daysInMonth(to.year, to.month)) {
+      return `${String(from.year).padStart(4, '0')}-${pad2(from.month)}`;
+    }
+    return `${fromText}_${toText}`;
+  }
+  if (fromValid) {
+    return `from-${fromText}`;
+  }
+  if (toValid) {
+    return `until-${toText}`;
+  }
+  return '';
+}
+
+function baseIncrementalPayload(exportId, bundle) {
+  const channelId = asText(bundle?.channel?.id).trim();
+  if (channelId === '') {
+    return undefined;
+  }
+  const payload = {
+    channel: channelId,
+    resume: true,
+    outputName: exportId,
+  };
+  const guildId = asText(bundle?.guild?.id).trim();
+  if (guildId !== '') {
+    payload.guild = guildId;
+  }
+  return payload;
+}
+
+function applyResolvedBounds(payload, bounds) {
+  if (bounds.after !== undefined) {
+    payload.after = bounds.after;
+  }
+  if (bounds.before !== undefined) {
+    payload.before = bounds.before;
+  }
+  return payload;
+}
+
+function rangeFromExportId(exportId) {
+  const monthMatch = /-(\d{4})-(\d{2})$/u.exec(exportId);
+  if (monthMatch !== null) {
+    const range = monthDateRange(Number(monthMatch[1]), Number(monthMatch[2]));
+    if (range !== undefined) {
+      return range;
+    }
+  }
+  const customMatch = /-(\d{4}-\d{2}-\d{2})_(\d{4}-\d{2}-\d{2})$/u.exec(exportId);
+  if (customMatch !== null) {
+    return { from: customMatch[1], to: customMatch[2] };
+  }
+  return undefined;
+}
+
+export function buildIncrementalUpdatePayload(exportId, bundle) {
+  const normalizedExportId = asText(exportId).trim();
+  if (normalizedExportId === '') {
+    return undefined;
+  }
+  const payload = baseIncrementalPayload(normalizedExportId, bundle);
+  if (payload === undefined) {
+    return undefined;
+  }
+  const range = rangeFromExportId(normalizedExportId);
+  if (range !== undefined) {
+    const bounds = resolveDateRangeBounds(range.from, range.to);
+    if (bounds.invalid !== true) {
+      return applyResolvedBounds(payload, bounds);
+    }
+  }
+  const messages = Array.isArray(bundle?.messages) ? bundle.messages : [];
+  const firstTimestamp = messages[0]?.timestamp;
+  const timestampMs = Date.parse(asText(firstTimestamp));
+  if (!Number.isFinite(timestampMs)) {
+    return undefined;
+  }
+  payload.after = new Date(Math.max(DISCORD_EPOCH_MS, timestampMs - 1)).toISOString();
+  return payload;
+}
+
 function selectableChannelMatches(entry, query) {
   if (query === '') {
     return true;

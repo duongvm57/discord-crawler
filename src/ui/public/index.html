@@ -105,6 +105,7 @@
                     <button class="segment-button active" type="button" data-preset="200">200 tin</button>
                     <button class="segment-button" type="button" data-preset="7d">7 ngày</button>
                     <button class="segment-button" type="button" data-preset="30d">30 ngày</button>
+                    <button class="segment-button" type="button" data-preset="range">Từ – Đến</button>
                     <button class="segment-button" type="button" data-preset="all">Toàn bộ</button>
                   </div>
                 </div>
@@ -126,6 +127,30 @@
                     <span>Chạy tiếp (--resume)</span>
                   </label>
                 </div>
+              </div>
+
+              <div id="dateRangePanel" class="date-range-panel hidden" role="group" aria-label="Khoảng ngày tùy chọn">
+                <div class="date-range-main">
+                  <div class="date-range-inputs">
+                    <label class="date-field">
+                      <span>Từ ngày</span>
+                      <input id="rangeFromInput" type="date" autocomplete="off" aria-describedby="dateRangeError">
+                    </label>
+                    <span class="range-arrow" data-icon="arrow-right" aria-hidden="true"></span>
+                    <label class="date-field">
+                      <span>Đến ngày</span>
+                      <input id="rangeToInput" type="date" autocomplete="off" aria-describedby="dateRangeError">
+                    </label>
+                  </div>
+                  <div class="range-quick-actions" role="group" aria-label="Điền nhanh khoảng ngày">
+                    <button id="rangeThisMonthButton" class="range-chip" type="button">Tháng này</button>
+                    <button id="rangePreviousMonthButton" class="range-chip" type="button">Tháng trước</button>
+                    <button id="rangeShiftBackwardButton" class="icon-button range-shift-button" type="button" aria-label="Lùi 1 tháng" title="Lùi 1 tháng" data-icon="chevron-left"></button>
+                    <button id="rangeShiftForwardButton" class="icon-button range-shift-button" type="button" aria-label="Tiến 1 tháng" title="Tiến 1 tháng" data-icon="chevron-right"></button>
+                    <button id="rangeLast90Button" class="range-chip" type="button">90 ngày</button>
+                  </div>
+                </div>
+                <div id="dateRangeError" class="range-error hidden" role="status"></div>
               </div>
 
               <div class="action-bar">
@@ -263,6 +288,7 @@
                   </label>
                 </div>
                 <div class="toolbar-buttons">
+                  <button id="updateExportButton" class="button button-secondary button-compact" type="button" disabled data-icon="refresh"><span>Cập nhật tin mới</span></button>
                   <button id="copyFullMarkdownButton" class="button button-secondary button-compact" type="button" data-icon="copy"><span>Copy Markdown</span></button>
                   <button id="copyFilteredMarkdownButton" class="button button-secondary button-compact" type="button" data-icon="copy"><span>Copy phần lọc</span></button>
                   <a id="downloadMarkdownLink" class="button button-secondary button-compact" href="#" data-icon="download"><span>Tải .md</span></a>

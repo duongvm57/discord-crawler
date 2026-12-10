@@ -717,6 +717,94 @@ svg.ui-icon {
   border-bottom: 1px solid var(--border-subtle);
 }
 
+.date-range-panel {
+  padding: 0.42rem 0 0.5rem;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.date-range-main {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+}
+
+.date-range-inputs,
+.range-quick-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.date-field {
+  display: flex;
+  align-items: center;
+  gap: 0.38rem;
+}
+
+.date-field > span {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.date-field input {
+  width: 136px;
+  min-height: 30px;
+  padding: 0.24rem 0.42rem;
+  color-scheme: dark;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.date-field input[aria-invalid="true"] {
+  border-color: rgba(248, 113, 113, 0.68);
+}
+
+.range-arrow {
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.range-quick-actions {
+  margin-left: auto;
+}
+
+.range-chip {
+  min-height: 28px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  background: #121620;
+  color: var(--text-secondary);
+  padding: 0.2rem 0.52rem;
+  font-size: 0.75rem;
+  font-weight: 650;
+  white-space: nowrap;
+  transition: background 150ms var(--ease-out), border-color 150ms var(--ease-out), color 150ms var(--ease-out);
+}
+
+.range-chip:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-surface-hover);
+  color: var(--text-primary);
+}
+
+.range-shift-button {
+  width: 28px;
+  height: 28px;
+}
+
+.range-error {
+  margin-top: 0.32rem;
+  color: #fca5a5;
+  font-size: 0.75rem;
+}
+
 .quick-group {
   display: flex;
   align-items: center;
@@ -1536,6 +1624,33 @@ button.reply-card:hover {
   .quick-group {
     align-items: stretch;
     flex-direction: column;
+  }
+
+  .date-range-main,
+  .date-range-inputs {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  .date-field,
+  .date-field input {
+    width: 100%;
+  }
+
+  .range-arrow {
+    display: none;
+  }
+
+  .range-quick-actions {
+    margin-left: 0;
+  }
+
+  .range-chip {
+    flex: 1 1 auto;
+  }
+
+  .range-shift-button {
+    width: 32px;
   }
 
   .workspace-title-row .button,
