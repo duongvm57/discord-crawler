@@ -428,3 +428,41 @@ discord-crawler crawl \
 ### Integration & Human Acceptance (`main`)
 - Lead merge `feat/core` và `feat/cli-export` vào `main`, chạy full `npm run typecheck && npm test` + Integration Review nếu cần.
 - Bàn giao Human chạy smoke-test trực tiếp trên Discord Desktop thật (`doctor`, `guilds`, `crawl` 1 channel có reply + ảnh).
+
+---
+
+## 8. Local Web UI Contract (`discord-crawler ui`)
+
+### Mục tiêu và kiến trúc
+- Chạy qua lệnh `node src/cli/index.ts ui [--port 41830] [--out-root ./output] [--cdp-host <host>] [--cdp-port <port>] [--no-open]`.
+- Zero build step: dùng `node:http` có sẵn của Node 22 phục vụ static SPA (`src/ui/public/index.html`, `styles.css`, `app.js`) và JSON/SSE API.
+- Bind cứng `127.0.0.1` (không bind `0.0.0.0`). Mọi `POST` route kiểm tra `Host` và `Origin` (chỉ chấp nhận `127.0.0.1:<port>` hoặc `localhost:<port>` để chống CSRF từ tab trình duyệt khác).
+- Auth invariant: `Authorization`, `Cookie`, `X-*` chỉ nằm trong RAM phía Node server, không bao giờ gửi xuống trình duyệt qua JSON/SSE/static file; mọi lỗi trả về đi qua `redactSensitiveText`.
+
+### Chia quyền sở hữu song song
+- **Slice UI-A (`feat/ui-backend`)**: `src/crawl/crawler.ts` (thêm optional `onProgress` + `signal` backwards-compatible), `src/ui/*.ts`, `src/cli/index.ts` (thêm subcommand `ui`), `tests/ui/**/*.test.ts`, `tests/crawl/crawler.test.ts`, `tests/cli/cli.test.ts`.
+- **Slice UI-B (`feat/ui-frontend`)**: `src/ui/public/**`, `tests/ui-frontend/**/*.test.ts`.
+
+### HTTP & SSE API Contract
+- **Static assets**:
+  - `GET /` -> `src/ui/public/index.html`
+  - `GET /<relative-asset>` -> file trong `src/ui/public/` (chặn path traversal).
+- **Doctor & Discord discovery**:
+  - `GET /api/doctor` -> `DoctorReport` (không restart).
+  - `POST /api/doctor/restart` -> body `{ "confirm": true }` (bắt buộc), trả `DoctorReport`.
+  - `GET /api/guilds` -> `{ guilds: DiscordGuild[] }`.
+  - `GET /api/guilds/:guildId/channels?threads=1` -> `{ channels: DiscordChannel[], threads: DiscordThread[] }`.
+  - `GET /api/dms` -> `{ channels: DiscordChannel[] }`.
+- **Crawl jobs & SSE**:
+  - `POST /api/crawl` -> body `{ guild?, channel, outputName?, format?, media?, includeThreads?, limit?, after?, before?, resume?, mediaConcurrency? }`, trả `202` `{ job: CrawlJobSummary }` (hoặc `409` nếu đang có job chạy).
+  - `GET /api/crawl/jobs` -> `{ jobs: CrawlJobSummary[] }`.
+  - `GET /api/crawl/jobs/:jobId` -> `{ job: CrawlJobSummary }`.
+  - `POST /api/crawl/jobs/:jobId/cancel` -> hủy job đang chạy bằng `AbortController`, trả `{ job: CrawlJobSummary }`.
+  - `GET /api/crawl/jobs/:jobId/events` -> `text/event-stream` phát `event: progress` với payload `CrawlProgressEvent`:
+    `{ jobId, status, phase, messageCount, threadCount, currentThreadName?, mediaDownloaded, mediaFailed, exportId?, message, error?, updatedAt }`.
+- **Exports viewer & Media**:
+  - `GET /api/exports` -> `{ outRoot: string, exports: ExportSummary[] }` (`ExportSummary`: `{ id, exportedAt, guild?, channel, messageCount, threadCount, mediaDownloaded, mediaFailed, hasMarkdown, hasJson, hasCheckpoint }`).
+  - `GET /api/exports/:exportId` -> `{ id: string, bundle: CrawlExportBundle, hasMarkdown: boolean, hasJson: boolean }`.
+  - `GET /api/exports/:exportId/markdown` -> `text/markdown; charset=utf-8` (`?download=1` gắn `Content-Disposition: attachment`).
+  - `GET /api/exports/:exportId/json` -> `application/json; charset=utf-8` (`?download=1` gắn `Content-Disposition: attachment`).
+  - `GET /api/exports/:exportId/media/:filename` -> phục vụ tệp trong `<outRoot>/<exportId>/media/` (chặn path traversal, nhận diện MIME theo extension và magic bytes cho PNG/JPEG/GIF/WEBP không đuôi; thêm `X-Content-Type-Options: nosniff` và `Content-Security-Policy: sandbox` với SVG/file không phải raster image).
