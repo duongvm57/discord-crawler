@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import type { CrawlExportBundle } from '../../src/shared/types.ts';
+import { saveCrawlCheckpoint } from '../../src/crawl/checkpoint.ts';
 import {
   ExportStoreError,
   isValidExportId,
   listExports,
   readExportBundle,
+  readExportJsonRaw,
+  readExportMarkdown,
   readExportMedia,
   sanitizeOutputName,
   sniffImageContentType,
@@ -49,6 +52,29 @@ async function writeExport(outRoot: string, id: string, exportedAt: string): Pro
   await writeFile(path.join(directory, '.checkpoint.json'), '{"secret":"not exposed"}\n', 'utf8');
 }
 
+function markdownExport(input: {
+  exportedAt: string;
+  messageCount: number;
+  mediaDownloaded?: number;
+  mediaFailed?: number;
+}): string {
+  return [
+    '# Discord Conversation Export',
+    '',
+    '- Guild: **Guild** (`100000000000000001`)',
+    '- Channel: **#general** (`100000000000000010`)',
+    `- Exported at: ${input.exportedAt}`,
+    `- Messages: ${input.messageCount}`,
+    `- Media downloaded: ${input.mediaDownloaded ?? 0}`,
+    `- Media failed: ${input.mediaFailed ?? 0}`,
+    '',
+    '---',
+    '',
+    'markdown body',
+    '',
+  ].join('\n');
+}
+
 test('exports store lists only valid exports newest first and exposes checkpoint as a boolean', async (t) => {
   const outRoot = await tempDirectory();
   t.after(async () => rm(outRoot, { recursive: true, force: true }));
@@ -86,6 +112,122 @@ test('exports store reads a validated bundle and rejects invalid export ids', as
   }
 });
 
+test('exports store reads markdown-only exports with checkpoint messages and threads', async (t) => {
+  const outRoot = await tempDirectory();
+  t.after(async () => rm(outRoot, { recursive: true, force: true }));
+  const exportDir = path.join(outRoot, 'markdown-with-checkpoint');
+  await mkdir(exportDir, { recursive: true });
+  const markdown = markdownExport({
+    exportedAt: '2024-01-04T00:00:00.000Z',
+    messageCount: 2,
+    mediaDownloaded: 3,
+    mediaFailed: 1,
+  });
+  await writeFile(path.join(exportDir, 'messages.md'), markdown, 'utf8');
+  const source = bundle('2024-01-04T00:00:00.000Z', 2);
+  const threadMessage = {
+    ...source.messages[0]!,
+    id: '100000000000001900',
+    channelId: '100000000000000500',
+    threadId: '100000000000000500',
+    threadName: 'checkpoint thread',
+  };
+  await saveCrawlCheckpoint(exportDir, {
+    channelId: '100000000000000010',
+    guildId: '100000000000000001',
+    messages: source.messages,
+    threads: [{
+      id: '100000000000000500',
+      name: 'checkpoint thread',
+      messages: [threadMessage],
+      completed: true,
+    }],
+    completedThreads: ['100000000000000500'],
+  });
+  const checkpointFile = path.join(exportDir, '.checkpoint.json');
+  const checkpoint = JSON.parse(await readFile(checkpointFile, 'utf8')) as Record<string, unknown> & {
+    messages: Array<Record<string, unknown>>;
+    rootOnly?: string;
+  };
+  checkpoint.messages[0]!['checkpointOnly'] = 'checkpoint-only value';
+  checkpoint.rootOnly = 'root-only value';
+  await writeFile(checkpointFile, `${JSON.stringify(checkpoint)}\n`, 'utf8');
+
+  const summaries = await listExports(outRoot);
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0]?.id, 'markdown-with-checkpoint');
+  assert.equal(summaries[0]?.hasMarkdown, true);
+  assert.equal(summaries[0]?.hasJson, false);
+  assert.equal(summaries[0]?.hasCheckpoint, true);
+  assert.equal(summaries[0]?.messageCount, 2);
+  assert.equal(summaries[0]?.threadCount, 1);
+  assert.equal(summaries[0]?.mediaDownloaded, 3);
+  assert.equal(summaries[0]?.mediaFailed, 1);
+
+  const result = await readExportBundle(outRoot, 'markdown-with-checkpoint');
+  assert.equal(result.hasMarkdown, true);
+  assert.equal(result.hasJson, false);
+  assert.equal(result.bundle.channel.name, 'general');
+  assert.equal(result.bundle.guild?.name, 'Guild');
+  assert.equal(result.bundle.messages.length, 2);
+  assert.equal(result.bundle.threads.length, 1);
+  assert.equal(result.bundle.threads[0]?.messageCount, 1);
+  assert.equal(result.bundle.threads[0]?.messages[0]?.threadName, 'checkpoint thread');
+  assert.equal(await readExportMarkdown(outRoot, 'markdown-with-checkpoint'), markdown);
+  await assert.rejects(
+    readExportJsonRaw(outRoot, 'markdown-with-checkpoint'),
+    (error) => error instanceof ExportStoreError && error.code === 'EXPORT_NOT_FOUND',
+  );
+  const serialized = JSON.stringify(result);
+  assert.equal(serialized.includes('checkpointOnly'), false);
+  assert.equal(serialized.includes('checkpoint-only value'), false);
+  assert.equal(serialized.includes('rootOnly'), false);
+  assert.equal(serialized.includes('root-only value'), false);
+
+  checkpoint['Authorization'] = 'checkpoint secret';
+  await writeFile(checkpointFile, `${JSON.stringify(checkpoint)}\n`, 'utf8');
+  const unsafeCheckpointResult = await readExportBundle(outRoot, 'markdown-with-checkpoint');
+  assert.deepEqual(unsafeCheckpointResult.bundle.messages, []);
+  assert.deepEqual(unsafeCheckpointResult.bundle.threads, []);
+  assert.equal(JSON.stringify(unsafeCheckpointResult).includes('checkpoint secret'), false);
+});
+
+test('exports store reads standalone markdown-only exports without checkpoint messages', async (t) => {
+  const outRoot = await tempDirectory();
+  t.after(async () => rm(outRoot, { recursive: true, force: true }));
+  const exportDir = path.join(outRoot, 'markdown-standalone');
+  await mkdir(exportDir, { recursive: true });
+  const markdown = markdownExport({
+    exportedAt: '2024-01-05T00:00:00.000Z',
+    messageCount: 7,
+    mediaDownloaded: 2,
+    mediaFailed: 1,
+  });
+  await writeFile(path.join(exportDir, 'messages.md'), markdown, 'utf8');
+
+  const summaries = await listExports(outRoot);
+  assert.equal(summaries.length, 1);
+  assert.equal(summaries[0]?.hasMarkdown, true);
+  assert.equal(summaries[0]?.hasJson, false);
+  assert.equal(summaries[0]?.hasCheckpoint, false);
+  assert.equal(summaries[0]?.messageCount, 7);
+
+  const result = await readExportBundle(outRoot, 'markdown-standalone');
+  assert.equal(result.hasMarkdown, true);
+  assert.equal(result.hasJson, false);
+  assert.equal(result.bundle.exportedAt, '2024-01-05T00:00:00.000Z');
+  assert.equal(result.bundle.messageCount, 7);
+  assert.equal(result.bundle.mediaDownloaded, 2);
+  assert.equal(result.bundle.mediaFailed, 1);
+  assert.deepEqual(result.bundle.messages, []);
+  assert.deepEqual(result.bundle.threads, []);
+  assert.equal(await readExportMarkdown(outRoot, 'markdown-standalone'), markdown);
+  await assert.rejects(
+    readExportJsonRaw(outRoot, 'markdown-standalone'),
+    (error) => error instanceof ExportStoreError && error.code === 'EXPORT_NOT_FOUND',
+  );
+});
+
 test('exports store refuses export directory symlinks escaping outRoot', async (t) => {
   const root = await tempDirectory();
   t.after(async () => rm(root, { recursive: true, force: true }));
@@ -110,7 +252,7 @@ test('media reader detects extensionless PNG JPEG GIF and WEBP magic bytes', asy
   const mediaDir = path.join(outRoot, 'media-export', 'media');
   await mkdir(mediaDir, { recursive: true });
   const fixtures = [
-    ['image-no-extension', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from('png')]), 'image/png'],
+    ['image-no-extension', Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('png')]), 'image/png'],
     ['jpeg-no-extension', Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('jpeg')]), 'image/jpeg'],
     ['gif-no-extension', Buffer.concat([Buffer.from('GIF89a'), Buffer.from('x')]), 'image/gif'],
     ['webp-no-extension', Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.from('x')]), 'image/webp'],
@@ -125,6 +267,11 @@ test('media reader detects extensionless PNG JPEG GIF and WEBP magic bytes', asy
     assert.equal(media.isSafeRasterImage, true);
   }
   assert.equal(sniffImageContentType(Buffer.from('plain text')), undefined);
+  assert.equal(sniffImageContentType(Buffer.concat([Buffer.from([0x89]), Buffer.from('PNGtext')])), undefined);
+  assert.equal(sniffImageContentType(Buffer.from('GIF8xx')), undefined);
+  assert.equal(sniffImageContentType(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])), 'image/png');
+  assert.equal(sniffImageContentType(Buffer.from('GIF87a')), 'image/gif');
+  assert.equal(sniffImageContentType(Buffer.from('GIF89a')), 'image/gif');
 });
 
 test('media reader refuses a symlinked media directory escaping the export', async (t) => {

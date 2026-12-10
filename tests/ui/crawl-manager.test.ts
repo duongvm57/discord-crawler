@@ -11,7 +11,7 @@ import type {
 } from '../../src/shared/types.ts';
 import type { CrawlDependencies } from '../../src/crawl/crawler.ts';
 import { CrawlJobManager, CrawlJobManagerError } from '../../src/ui/crawl-manager.ts';
-import type { CrawlProgressEvent } from '../../src/ui/types.ts';
+import type { CrawlJobSummary, CrawlProgressEvent } from '../../src/ui/types.ts';
 
 function emptyBundle(outputDir: string): CrawlExportBundle {
   return {
@@ -183,6 +183,81 @@ test('crawl manager rejects concurrent jobs and cancel propagates AbortSignal', 
   assert.equal(observedAbort, true);
   await waitFor(() => closed, 'client was not closed');
   assert.equal(manager.getJob(first.jobId)?.status, 'cancelled');
+});
+
+test('crawl manager rejects a new job until a cancelled crawl finishes client cleanup', async (t) => {
+  const outRoot = await tempDirectory();
+  t.after(async () => rm(outRoot, { recursive: true, force: true }));
+  let fetchStarted = false;
+  let closeStarted = false;
+  let closeFinished = false;
+  let resolveFetch: (messages: DiscordRawMessage[]) => void = () => {};
+  let releaseClose: () => void = () => {};
+  const fetchGate = new Promise<DiscordRawMessage[]>((resolve) => {
+    resolveFetch = resolve;
+  });
+  const closeGate = new Promise<void>((resolve) => {
+    releaseClose = resolve;
+  });
+  const client: DiscordApiClient = {
+    listGuilds: async () => [],
+    listGuildChannels: async () => [],
+    listDmChannels: async () => [],
+    listActiveGuildThreads: async () => [],
+    listArchivedThreads: async () => [],
+    fetchMessages: async () => {
+      fetchStarted = true;
+      return fetchGate;
+    },
+    close: async () => {
+      closeStarted = true;
+      await closeGate;
+      closeFinished = true;
+    },
+  };
+  const manager = new CrawlJobManager({
+    outRoot,
+    createClient: async () => client,
+    crawlChannel: async (crawlClient, options) => {
+      await crawlClient.fetchMessages(options.channel, { limit: 1 });
+      return emptyBundle(options.outputDir);
+    },
+    writeJsonExport: async () => 'messages.json',
+    writeMarkdownExport: async () => [],
+  });
+
+  const first = manager.startJob({ channel: 'general', outputName: 'first-job' });
+  await waitFor(() => fetchStarted, 'fetchMessages did not start');
+  manager.cancelJob(first.jobId);
+  assert.throws(
+    () => manager.startJob({ channel: 'other', outputName: 'overlapping-job' }),
+    (error) => error instanceof CrawlJobManagerError && error.code === 'JOB_ALREADY_RUNNING',
+  );
+
+  resolveFetch([]);
+  await waitFor(() => closeStarted, 'client close did not start');
+  assert.throws(
+    () => manager.startJob({ channel: 'other', outputName: 'cleanup-overlap-job' }),
+    (error) => error instanceof CrawlJobManagerError && error.code === 'JOB_ALREADY_RUNNING',
+  );
+
+  releaseClose();
+  let second: CrawlJobSummary | undefined;
+  await waitFor(() => {
+    try {
+      second = manager.startJob({ channel: 'other', outputName: 'second-job' });
+      return true;
+    } catch (error) {
+      if (error instanceof CrawlJobManagerError && error.code === 'JOB_ALREADY_RUNNING') {
+        return false;
+      }
+      throw error;
+    }
+  }, 'manager did not accept a job after cleanup finished');
+  assert.equal(closeFinished, true);
+  assert.equal(second?.outputName, 'second-job');
+  await waitFor(() => manager.getJob(second?.jobId ?? '')?.status === 'completed', 'second job did not complete');
+  await manager.close();
 });
 
 test('crawl manager can cancel a queued job before it connects', async (t) => {

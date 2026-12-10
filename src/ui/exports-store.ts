@@ -8,6 +8,7 @@ import type {
   NormalizedMessage,
   ReplyRef,
 } from '../shared/types.ts';
+import { loadCrawlCheckpoint } from '../crawl/checkpoint.ts';
 import type { ExportSummary } from './types.ts';
 
 export type ExportStoreErrorCode = 'INVALID_EXPORT_ID' | 'INVALID_MEDIA_FILENAME' | 'EXPORT_NOT_FOUND' | 'INVALID_EXPORT';
@@ -221,11 +222,291 @@ async function fileExists(filename: string): Promise<boolean> {
   }
 }
 
-async function readValidatedExport(outRoot: string, exportId: string): Promise<{
-  directory: string;
-  bundle: CrawlExportBundle;
+type BundleThread = CrawlExportBundle['threads'][number];
+
+interface MarkdownExportMetadata {
+  exportedAt: string;
+  guild?: { id: string; name: string };
+  channel: { id: string; name: string; topic?: string | null };
+  messageCount: number;
+  mediaDownloaded: number;
+  mediaFailed: number;
+}
+
+function sanitizeMediaAsset(asset: MediaAsset): MediaAsset {
+  const clean: MediaAsset = {
+    id: asset.id,
+    source: asset.source,
+    originalUrl: asset.originalUrl,
+    filename: asset.filename,
+    isImage: asset.isImage,
+    status: asset.status,
+  };
+  if (asset.contentType !== undefined) {
+    clean.contentType = asset.contentType;
+  }
+  if (asset.localPath !== undefined) {
+    clean.localPath = asset.localPath;
+  }
+  if (asset.bytes !== undefined) {
+    clean.bytes = asset.bytes;
+  }
+  if (asset.error !== undefined) {
+    clean.error = asset.error;
+  }
+  return clean;
+}
+
+function sanitizeEmbed(embed: NormalizedEmbed): NormalizedEmbed {
+  const clean: NormalizedEmbed = {};
+  if (embed.title !== undefined) {
+    clean.title = embed.title;
+  }
+  if (embed.description !== undefined) {
+    clean.description = embed.description;
+  }
+  if (embed.url !== undefined) {
+    clean.url = embed.url;
+  }
+  if (embed.authorName !== undefined) {
+    clean.authorName = embed.authorName;
+  }
+  if (embed.fields !== undefined) {
+    clean.fields = embed.fields.map((field) => ({ name: field.name, value: field.value }));
+  }
+  return clean;
+}
+
+function sanitizeForward(forward: ForwardedSnapshot): ForwardedSnapshot {
+  return {
+    content: forward.content,
+    timestamp: forward.timestamp,
+    media: forward.media.map(sanitizeMediaAsset),
+    embeds: forward.embeds.map(sanitizeEmbed),
+  };
+}
+
+function sanitizeReplyRef(replyTo: ReplyRef): ReplyRef {
+  const clean: ReplyRef = {
+    messageId: replyTo.messageId,
+    available: replyTo.available,
+  };
+  if (replyTo.channelId !== undefined) {
+    clean.channelId = replyTo.channelId;
+  }
+  if (replyTo.authorId !== undefined) {
+    clean.authorId = replyTo.authorId;
+  }
+  if (replyTo.authorName !== undefined) {
+    clean.authorName = replyTo.authorName;
+  }
+  if (replyTo.excerpt !== undefined) {
+    clean.excerpt = replyTo.excerpt;
+  }
+  return clean;
+}
+
+function sanitizeMessage(message: NormalizedMessage): NormalizedMessage {
+  const clean: NormalizedMessage = {
+    id: message.id,
+    channelId: message.channelId,
+    timestamp: message.timestamp,
+    author: {
+      id: message.author.id,
+      username: message.author.username,
+      displayName: message.author.displayName,
+      bot: message.author.bot,
+    },
+    content: message.content,
+    rawContent: message.rawContent,
+    media: message.media.map(sanitizeMediaAsset),
+    embeds: message.embeds.map(sanitizeEmbed),
+    forwards: message.forwards.map(sanitizeForward),
+  };
+  if (message.editedTimestamp !== undefined) {
+    clean.editedTimestamp = message.editedTimestamp;
+  }
+  if (message.replyTo !== undefined) {
+    clean.replyTo = sanitizeReplyRef(message.replyTo);
+  }
+  if (message.threadId !== undefined) {
+    clean.threadId = message.threadId;
+  }
+  if (message.threadName !== undefined) {
+    clean.threadName = message.threadName;
+  }
+  return clean;
+}
+
+function sanitizeThread(thread: {
+  id: string;
+  name: string;
+  parentMessageId?: string;
+  messages: NormalizedMessage[];
+}): BundleThread {
+  const clean: BundleThread = {
+    id: thread.id,
+    name: thread.name,
+    messageCount: thread.messages.length,
+    messages: thread.messages.map(sanitizeMessage),
+  };
+  if (thread.parentMessageId !== undefined) {
+    clean.parentMessageId = thread.parentMessageId;
+  }
+  return clean;
+}
+
+function unescapeMarkdownInline(value: string): string {
+  const escapable = '\\[]()*_`<>#';
+  let output = '';
+  for (let index = 0; index < value.length; index += 1) {
+    const character = value[index];
+    const next = value[index + 1];
+    if (character === '\\' && next !== undefined && escapable.includes(next)) {
+      output += next;
+      index += 1;
+    } else {
+      output += character;
+    }
+  }
+  return output;
+}
+
+function parseMarkdownEntity(line: string, prefix: string): { id: string; name: string } | undefined {
+  if (!line.startsWith(prefix)) {
+    return undefined;
+  }
+  let nameEnd = -1;
+  for (let index = prefix.length; index < line.length; index += 1) {
+    if (line[index] === '\\') {
+      index += 1;
+      continue;
+    }
+    if (line[index] === '*' && line[index + 1] === '*') {
+      nameEnd = index;
+      break;
+    }
+  }
+  if (nameEnd < 0) {
+    return undefined;
+  }
+  const rest = line.slice(nameEnd + 2);
+  if (!rest.startsWith(' (`') || !rest.endsWith('`)')) {
+    return undefined;
+  }
+  const id = rest.slice(3, -2);
+  const name = unescapeMarkdownInline(line.slice(prefix.length, nameEnd));
+  if (id === '' || name === '') {
+    return undefined;
+  }
+  return { id, name };
+}
+
+function parseCountMetadata(line: string, label: string): number | undefined {
+  const prefix = `- ${label}: `;
+  if (!line.startsWith(prefix)) {
+    return undefined;
+  }
+  const text = line.slice(prefix.length);
+  if (!/^\d+$/u.test(text)) {
+    return undefined;
+  }
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : undefined;
+}
+
+function parseMarkdownExportMetadata(markdown: string): MarkdownExportMetadata | undefined {
+  let guild: { id: string; name: string } | undefined;
+  let channel: { id: string; name: string } | undefined;
+  let topic: string | undefined;
+  let exportedAt: string | undefined;
+  let messageCount: number | undefined;
+  let mediaDownloaded: number | undefined;
+  let mediaFailed: number | undefined;
+
+  for (const line of markdown.split(/\r?\n/u)) {
+    if (line === '---') {
+      break;
+    }
+    guild ??= parseMarkdownEntity(line, '- Guild: **');
+    channel ??= parseMarkdownEntity(line, '- Channel: **#');
+    if (topic === undefined && line.startsWith('- Topic: ')) {
+      topic = unescapeMarkdownInline(line.slice('- Topic: '.length));
+    }
+    if (exportedAt === undefined && line.startsWith('- Exported at: ')) {
+      const value = line.slice('- Exported at: '.length).trim();
+      if (value !== '') {
+        exportedAt = value;
+      }
+    }
+    messageCount ??= parseCountMetadata(line, 'Messages');
+    mediaDownloaded ??= parseCountMetadata(line, 'Media downloaded');
+    mediaFailed ??= parseCountMetadata(line, 'Media failed');
+  }
+
+  if (channel === undefined
+    || exportedAt === undefined
+    || messageCount === undefined
+    || mediaDownloaded === undefined
+    || mediaFailed === undefined) {
+    return undefined;
+  }
+  const metadata: MarkdownExportMetadata = {
+    exportedAt,
+    channel,
+    messageCount,
+    mediaDownloaded,
+    mediaFailed,
+  };
+  if (guild !== undefined) {
+    metadata.guild = guild;
+  }
+  if (topic !== undefined) {
+    metadata.channel.topic = topic;
+  }
+  return metadata;
+}
+
+async function checkpointContents(directory: string, channelId: string): Promise<{
+  messages: NormalizedMessage[];
+  threads: BundleThread[];
 }> {
-  const directory = await resolveExportDirectory(outRoot, exportId);
+  try {
+    const checkpoint = await loadCrawlCheckpoint(directory, channelId);
+    if (checkpoint === undefined) {
+      return { messages: [], threads: [] };
+    }
+    return {
+      messages: checkpoint.messages.map(sanitizeMessage),
+      threads: checkpoint.threads.map(sanitizeThread),
+    };
+  } catch {
+    return { messages: [], threads: [] };
+  }
+}
+
+async function bundleFromMarkdownExport(directory: string, markdown: string): Promise<CrawlExportBundle | undefined> {
+  const metadata = parseMarkdownExportMetadata(markdown);
+  if (metadata === undefined) {
+    return undefined;
+  }
+  const checkpoint = await checkpointContents(directory, metadata.channel.id);
+  const bundle: CrawlExportBundle = {
+    exportedAt: metadata.exportedAt,
+    channel: metadata.channel,
+    messageCount: metadata.messageCount,
+    mediaDownloaded: metadata.mediaDownloaded,
+    mediaFailed: metadata.mediaFailed,
+    messages: checkpoint.messages,
+    threads: checkpoint.threads,
+  };
+  if (metadata.guild !== undefined) {
+    bundle.guild = metadata.guild;
+  }
+  return bundle;
+}
+
+async function readJsonExportBundle(directory: string, exportId: string): Promise<CrawlExportBundle> {
   let serialized: string;
   try {
     serialized = await readFile(path.join(directory, 'messages.json'), 'utf8');
@@ -241,13 +522,52 @@ async function readValidatedExport(outRoot: string, exportId: string): Promise<{
     if (!isExportBundle(parsed)) {
       throw new Error('invalid export shape');
     }
-    return { directory, bundle: parsed };
+    return parsed;
   } catch (error) {
     if (error instanceof ExportStoreError) {
       throw error;
     }
     throw new ExportStoreError('INVALID_EXPORT', `Export "${exportId}" does not contain a valid messages.json file.`);
   }
+}
+
+async function readValidatedExport(outRoot: string, exportId: string): Promise<{
+  bundle: CrawlExportBundle;
+  hasMarkdown: boolean;
+  hasJson: boolean;
+  hasCheckpoint: boolean;
+}> {
+  const directory = await resolveExportDirectory(outRoot, exportId);
+  const jsonPath = path.join(directory, 'messages.json');
+  const markdownPath = path.join(directory, 'messages.md');
+  const checkpointPath = path.join(directory, '.checkpoint.json');
+  const [hasJson, hasMarkdown, hasCheckpoint] = await Promise.all([
+    fileExists(jsonPath),
+    fileExists(markdownPath),
+    fileExists(checkpointPath),
+  ]);
+  if (!hasJson && !hasMarkdown) {
+    throw new ExportStoreError('EXPORT_NOT_FOUND', `Export "${exportId}" was not found.`);
+  }
+
+  let bundle: CrawlExportBundle;
+  if (hasJson) {
+    bundle = await readJsonExportBundle(directory, exportId);
+  } else {
+    const markdown = await readFile(markdownPath, 'utf8');
+    const markdownBundle = await bundleFromMarkdownExport(directory, markdown);
+    if (markdownBundle === undefined) {
+      throw new ExportStoreError('INVALID_EXPORT', `Export "${exportId}" does not contain valid markdown export metadata.`);
+    }
+    bundle = markdownBundle;
+  }
+
+  return {
+    bundle,
+    hasMarkdown,
+    hasJson,
+    hasCheckpoint,
+  };
 }
 
 function toSummary(id: string, bundle: CrawlExportBundle, flags: {
@@ -275,11 +595,11 @@ function toSummary(id: string, bundle: CrawlExportBundle, flags: {
 
 async function summaryForExport(outRoot: string, id: string): Promise<ExportSummary | undefined> {
   try {
-    const { directory, bundle } = await readValidatedExport(outRoot, id);
+    const { bundle, hasMarkdown, hasJson, hasCheckpoint } = await readValidatedExport(outRoot, id);
     return toSummary(id, bundle, {
-      hasMarkdown: await fileExists(path.join(directory, 'messages.md')),
-      hasJson: true,
-      hasCheckpoint: await fileExists(path.join(directory, '.checkpoint.json')),
+      hasMarkdown,
+      hasJson,
+      hasCheckpoint,
     });
   } catch {
     return undefined;
@@ -324,12 +644,12 @@ export async function readExportBundle(outRoot: string, exportId: string): Promi
   hasMarkdown: boolean;
   hasJson: boolean;
 }> {
-  const { directory, bundle } = await readValidatedExport(outRoot, exportId);
+  const { bundle, hasMarkdown, hasJson } = await readValidatedExport(outRoot, exportId);
   return {
     id: exportId,
     bundle,
-    hasMarkdown: await fileExists(path.join(directory, 'messages.md')),
-    hasJson: true,
+    hasMarkdown,
+    hasJson,
   };
 }
 
@@ -382,13 +702,16 @@ function bytesMatch(buffer: Buffer, offset: number, bytes: readonly number[]): b
 }
 
 export function sniffImageContentType(buffer: Buffer): string | undefined {
-  if (buffer.length >= 4 && bytesMatch(buffer, 0, [0x89, 0x50, 0x4e, 0x47])) {
+  if (buffer.length >= 8 && bytesMatch(buffer, 0, [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])) {
     return 'image/png';
   }
   if (buffer.length >= 3 && bytesMatch(buffer, 0, [0xff, 0xd8, 0xff])) {
     return 'image/jpeg';
   }
-  if (buffer.length >= 4 && bytesMatch(buffer, 0, [0x47, 0x49, 0x46, 0x38])) {
+  if (buffer.length >= 6 && (
+    bytesMatch(buffer, 0, [0x47, 0x49, 0x46, 0x38, 0x37, 0x61])
+    || bytesMatch(buffer, 0, [0x47, 0x49, 0x46, 0x38, 0x39, 0x61])
+  )) {
     return 'image/gif';
   }
   if (buffer.length >= 12 && bytesMatch(buffer, 0, [0x52, 0x49, 0x46, 0x46]) && bytesMatch(buffer, 8, [0x57, 0x45, 0x42, 0x50])) {

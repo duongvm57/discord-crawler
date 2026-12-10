@@ -19,7 +19,7 @@ import type {
   UiCrawlChannel,
 } from './types.ts';
 
-export type CrawlJobManagerErrorCode = 'JOB_NOT_FOUND' | 'JOB_ALREADY_RUNNING';
+export type CrawlJobManagerErrorCode = 'JOB_NOT_FOUND' | 'JOB_ALREADY_RUNNING' | 'JOB_MANAGER_CLOSED';
 
 export class CrawlJobManagerError extends Error {
   readonly code: CrawlJobManagerErrorCode;
@@ -49,6 +49,11 @@ interface ManagedJob {
   summary: CrawlJobSummary;
   controller: AbortController;
   listeners: Set<(event: CrawlProgressEvent) => void>;
+}
+
+interface ActiveRun {
+  jobId: string;
+  promise: Promise<void>;
 }
 
 function isTerminalStatus(status: CrawlJobStatus): boolean {
@@ -86,6 +91,8 @@ export class CrawlJobManager {
   private readonly writeJsonExport: typeof writeJsonExport;
   private readonly writeMarkdownExport: typeof writeMarkdownExport;
   private readonly jobs = new Map<string, ManagedJob>();
+  private activeRun?: ActiveRun;
+  private closePromise?: Promise<void>;
 
   constructor(options: CrawlJobManagerOptions) {
     this.outRoot = path.resolve(options.outRoot);
@@ -103,7 +110,11 @@ export class CrawlJobManager {
   }
 
   startJob(request: UiCrawlRequest): CrawlJobSummary {
-    if ([...this.jobs.values()].some((job) => job.summary.status === 'queued' || job.summary.status === 'running')) {
+    if (this.closePromise !== undefined) {
+      throw new CrawlJobManagerError('JOB_MANAGER_CLOSED', 'Crawl job manager is closed.');
+    }
+    if (this.activeRun !== undefined
+      || [...this.jobs.values()].some((job) => job.summary.status === 'queued' || job.summary.status === 'running')) {
       throw new CrawlJobManagerError('JOB_ALREADY_RUNNING', 'Another crawl job is already running.');
     }
 
@@ -139,8 +150,31 @@ export class CrawlJobManager {
     };
     this.jobs.set(jobId, job);
     this.trimJobs();
+
+    let settleActiveRun: () => void = () => {};
+    const activePromise = new Promise<void>((resolve) => {
+      settleActiveRun = resolve;
+    });
+    this.activeRun = { jobId, promise: activePromise };
     queueMicrotask(() => {
-      void this.runJob(job, request, outputDir);
+      void (async () => {
+        try {
+          await this.runJob(job, request, outputDir);
+        } catch (error) {
+          this.updateJob(job, {
+            status: 'failed',
+            phase: 'failed',
+            message: 'Crawl job failed.',
+            error: errorText(error),
+            finishedAt: new Date().toISOString(),
+          });
+        } finally {
+          if (this.activeRun?.jobId === jobId) {
+            this.activeRun = undefined;
+          }
+          settleActiveRun();
+        }
+      })();
     });
     return copySummary(summary);
   }
@@ -161,16 +195,34 @@ export class CrawlJobManager {
     if (job === undefined) {
       throw new CrawlJobManagerError('JOB_NOT_FOUND', `Crawl job "${jobId}" was not found.`);
     }
-    if (job.summary.status === 'queued' || job.summary.status === 'running') {
-      job.controller.abort();
-      this.updateJob(job, {
-        status: 'cancelled',
-        phase: 'cancelled',
-        message: 'Crawl job cancelled.',
-        finishedAt: new Date().toISOString(),
-      });
-    }
+    this.requestCancellation(job);
     return copySummary(job.summary);
+  }
+
+  close(): Promise<void> {
+    this.closePromise ??= (async () => {
+      for (const job of this.jobs.values()) {
+        this.requestCancellation(job);
+      }
+      const activeRun = this.activeRun;
+      if (activeRun !== undefined) {
+        await activeRun.promise;
+      }
+    })();
+    return this.closePromise;
+  }
+
+  private requestCancellation(job: ManagedJob): void {
+    if (job.summary.status !== 'queued' && job.summary.status !== 'running') {
+      return;
+    }
+    job.controller.abort();
+    this.updateJob(job, {
+      status: 'cancelled',
+      phase: 'cancelled',
+      message: 'Crawl job cancelled.',
+      finishedAt: new Date().toISOString(),
+    });
   }
 
   subscribe(jobId: string, listener: (event: CrawlProgressEvent) => void): () => void {

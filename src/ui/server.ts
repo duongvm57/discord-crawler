@@ -816,16 +816,26 @@ export async function startUiServer(options: UiServerOptions = {}): Promise<Star
 
   let closePromise: Promise<void> | undefined;
   const close = async (): Promise<void> => {
-    closePromise ??= new Promise<void>((resolveClose, rejectClose) => {
-      server.close((error) => {
-        if (error !== undefined) {
-          rejectClose(error);
-        } else {
-          resolveClose();
-        }
+    closePromise ??= (async () => {
+      const managerClose = crawlManager.close();
+      const httpClose = new Promise<void>((resolveClose, rejectClose) => {
+        server.close((error) => {
+          if (error !== undefined) {
+            rejectClose(error);
+          } else {
+            resolveClose();
+          }
+        });
+        server.closeAllConnections();
       });
-      server.closeAllConnections();
-    });
+      const [managerCloseResult, httpCloseResult] = await Promise.allSettled([managerClose, httpClose]);
+      if (httpCloseResult.status === 'rejected') {
+        throw httpCloseResult.reason;
+      }
+      if (managerCloseResult.status === 'rejected') {
+        throw managerCloseResult.reason;
+      }
+    })();
     return closePromise;
   };
 

@@ -14,6 +14,7 @@ import type {
   FetchMessagesParams,
 } from '../../src/shared/types.ts';
 import type { CrawlDependencies } from '../../src/crawl/crawler.ts';
+import { saveCrawlCheckpoint } from '../../src/crawl/checkpoint.ts';
 import { startUiServer, type StartedUiServer } from '../../src/ui/server.ts';
 import type { UiServerOptions } from '../../src/ui/types.ts';
 
@@ -442,6 +443,54 @@ test('crawl API returns 409 while busy and cancel aborts the active job', async 
   await waitFor(() => fixture.clients.every((client) => client.closed()), 'client was not closed');
 });
 
+test('server close aborts the active crawl and waits for client cleanup', async (t) => {
+  let observedAbort = false;
+  let closeStarted = false;
+  let releaseClientClose: () => void = () => {};
+  const clientCloseGate = new Promise<void>((resolve) => {
+    releaseClientClose = resolve;
+  });
+  const fixture = await startFixture(t, {
+    createClient: async () => mockClient({
+      close: async () => {
+        closeStarted = true;
+        await clientCloseGate;
+      },
+    }).client,
+    crawlChannel: async (_client, _options, dependencies?: CrawlDependencies) => {
+      if (dependencies?.signal === undefined) {
+        throw new Error('missing abort signal');
+      }
+      await new Promise<void>((resolve) => {
+        dependencies.signal?.addEventListener('abort', () => {
+          observedAbort = true;
+          resolve();
+        }, { once: true });
+      });
+      throw Object.assign(new Error('Crawl cancelled.'), { name: 'AbortError' });
+    },
+  });
+
+  const created = await postJson(`${fixture.server.url}/api/crawl`, { channel: 'general', outputName: 'close-during-crawl' });
+  assert.equal(created.status, 202);
+  const { job } = await created.json() as { job: { jobId: string } };
+  await waitFor(() => fixture.server.crawlManager.getJob(job.jobId)?.status === 'running', 'job did not start');
+
+  let serverCloseSettled = false;
+  const closePromise = fixture.server.close().then(() => {
+    serverCloseSettled = true;
+  });
+  await waitFor(() => closeStarted, 'client close did not start');
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(observedAbort, true);
+  assert.equal(serverCloseSettled, false);
+
+  releaseClientClose();
+  await closePromise;
+  assert.equal(serverCloseSettled, true);
+  assert.equal(fixture.server.crawlManager.getJob(job.jobId)?.status, 'cancelled');
+});
+
 test('SSE streams progress snapshots and terminal failure events with sensitive text redacted', async (t) => {
   const token = `${'a'.repeat(24)}.${'b'.repeat(6)}.${'c'.repeat(27)}`;
   let continueCrawl: () => void = () => {};
@@ -544,6 +593,107 @@ test('SSE closes when a running job is cancelled', async (t) => {
   await reader.cancel().catch(() => {});
 });
 
+test('exports API exposes markdown-only exports and returns 404 for missing JSON', async (t) => {
+  const fixture = await startFixture(t);
+  const exportDir = path.join(fixture.outRoot, 'markdown-only-api');
+  await mkdir(exportDir, { recursive: true });
+  const source = validBundle();
+  const markdown = [
+    '# Discord Conversation Export',
+    '',
+    '- Guild: **Guild** (`100000000000000001`)',
+    '- Channel: **#general** (`100000000000000010`)',
+    '- Exported at: 2024-01-02T00:00:00.000Z',
+    '- Messages: 1',
+    '- Media downloaded: 0',
+    '- Media failed: 0',
+    '',
+    '---',
+    '',
+    'markdown body',
+    '',
+  ].join('\n');
+  await writeFile(path.join(exportDir, 'messages.md'), markdown, 'utf8');
+  await saveCrawlCheckpoint(exportDir, {
+    channelId: source.channel.id,
+    guildId: source.guild?.id,
+    messages: source.messages,
+    threads: [],
+    completedThreads: [],
+  });
+  const standaloneDir = path.join(fixture.outRoot, 'markdown-standalone-api');
+  await mkdir(standaloneDir, { recursive: true });
+  const standaloneMarkdown = [
+    '# Discord Conversation Export',
+    '',
+    '- Guild: **Guild** (`100000000000000001`)',
+    '- Channel: **#general** (`100000000000000010`)',
+    '- Exported at: 2024-01-03T00:00:00.000Z',
+    '- Messages: 3',
+    '- Media downloaded: 1',
+    '- Media failed: 0',
+    '',
+    '---',
+    '',
+    'standalone markdown body',
+    '',
+  ].join('\n');
+  await writeFile(path.join(standaloneDir, 'messages.md'), standaloneMarkdown, 'utf8');
+
+  const list = await fetch(`${fixture.server.url}/api/exports`);
+  assert.equal(list.status, 200);
+  const listPayload = await list.json() as {
+    exports: Array<{ id: string; hasMarkdown: boolean; hasJson: boolean; hasCheckpoint: boolean }>;
+  };
+  const summary = listPayload.exports.find((entry) => entry.id === 'markdown-only-api');
+  assert.equal(summary?.hasMarkdown, true);
+  assert.equal(summary?.hasJson, false);
+  assert.equal(summary?.hasCheckpoint, true);
+
+  const detail = await fetch(`${fixture.server.url}/api/exports/markdown-only-api`);
+  assert.equal(detail.status, 200);
+  const detailPayload = await detail.json() as {
+    bundle: CrawlExportBundle;
+    hasMarkdown: boolean;
+    hasJson: boolean;
+  };
+  assert.equal(detailPayload.hasMarkdown, true);
+  assert.equal(detailPayload.hasJson, false);
+  assert.equal(detailPayload.bundle.messages.length, 1);
+  assert.equal(detailPayload.bundle.channel.name, 'general');
+
+  const markdownResponse = await fetch(`${fixture.server.url}/api/exports/markdown-only-api/markdown`);
+  assert.equal(markdownResponse.status, 200);
+  assert.equal(await markdownResponse.text(), markdown);
+
+  const jsonResponse = await fetch(`${fixture.server.url}/api/exports/markdown-only-api/json`);
+  assert.equal(jsonResponse.status, 404);
+  assert.equal((await jsonResponse.json() as { error: { code: string } }).error.code, 'EXPORT_NOT_FOUND');
+
+  const standaloneSummary = listPayload.exports.find((entry) => entry.id === 'markdown-standalone-api');
+  assert.equal(standaloneSummary?.hasMarkdown, true);
+  assert.equal(standaloneSummary?.hasJson, false);
+  assert.equal(standaloneSummary?.hasCheckpoint, false);
+  const standaloneDetail = await fetch(`${fixture.server.url}/api/exports/markdown-standalone-api`);
+  assert.equal(standaloneDetail.status, 200);
+  const standalonePayload = await standaloneDetail.json() as {
+    bundle: CrawlExportBundle;
+    hasMarkdown: boolean;
+    hasJson: boolean;
+  };
+  assert.equal(standalonePayload.hasMarkdown, true);
+  assert.equal(standalonePayload.hasJson, false);
+  assert.equal(standalonePayload.bundle.messageCount, 3);
+  assert.equal(standalonePayload.bundle.mediaDownloaded, 1);
+  assert.deepEqual(standalonePayload.bundle.messages, []);
+  assert.deepEqual(standalonePayload.bundle.threads, []);
+  const standaloneMarkdownResponse = await fetch(`${fixture.server.url}/api/exports/markdown-standalone-api/markdown`);
+  assert.equal(standaloneMarkdownResponse.status, 200);
+  assert.equal(await standaloneMarkdownResponse.text(), standaloneMarkdown);
+  const standaloneJsonResponse = await fetch(`${fixture.server.url}/api/exports/markdown-standalone-api/json`);
+  assert.equal(standaloneJsonResponse.status, 404);
+});
+
 test('exports API lists exports, reads bundles, sniffs extensionless images, sandboxes SVG, and blocks traversal', async (t) => {
   const fixture = await startFixture(t);
   const exportDir = path.join(fixture.outRoot, 'export-one');
@@ -552,7 +702,7 @@ test('exports API lists exports, reads bundles, sniffs extensionless images, san
   await writeFile(path.join(exportDir, 'messages.json'), JSON.stringify(validBundle()), 'utf8');
   await writeFile(path.join(exportDir, 'messages.md'), '# markdown export\n', 'utf8');
   await writeFile(path.join(exportDir, '.checkpoint.json'), '{"Authorization":"checkpoint secret"}\n', 'utf8');
-  await writeFile(path.join(mediaDir, 'png-no-extension'), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47]), Buffer.from('png')]));
+  await writeFile(path.join(mediaDir, 'png-no-extension'), Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.from('png')]));
   await writeFile(path.join(mediaDir, 'jpeg-no-extension'), Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.from('jpeg')]));
   await writeFile(path.join(mediaDir, 'evil.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>', 'utf8');
 
