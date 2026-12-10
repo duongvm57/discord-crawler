@@ -224,8 +224,8 @@ Khởi chạy Local Web UI (bind cứng `127.0.0.1`) gồm bảng điều khiể
 
 Tính năng chính trên Web UI:
 - Kiểm tra trạng thái CDP live và nút khởi động lại Discord có hộp thoại xác nhận (`POST /api/doctor/restart` kèm `{ confirm: true }`).
-- Chọn Guild/DM và tìm nhanh channel, đặt filter (`--limit`, `--after`, `--before`, `--media`, `--resume`, threads), xem tiến độ crawl realtime qua SSE và hủy job an toàn (vẫn giữ checkpoint).
-- Duyệt các thư mục trong `--out-root`, tìm kiếm từ khóa, lọc theo tác giả/ảnh/reply, chuyển luồng channel/thread, click reply để nhảy tới tin gốc, xem ảnh inline + lightbox (kể cả ảnh không đuôi nhờ nhận diện magic bytes), copy Markdown toàn bộ hoặc phần đang lọc để dán vào LLM.
+- Chọn Guild/DM và tìm nhanh channel bằng visual picker 2 cột, đặt phạm vi 1-click (`50 tin`, `200 tin`, `7 ngày`, `30 ngày`, `Từ – Đến` kèm điền nhanh tháng/90 ngày và mũi tên lùi/tiến từng tháng, `Toàn bộ`), tự đặt tên thư mục theo khoảng ngày để không ghi đè, xem tiến độ crawl realtime qua SSE và hủy job an toàn (vẫn giữ checkpoint).
+- Duyệt các thư mục trong `--out-root`, tìm kiếm từ khóa, lọc theo tác giả/ảnh/reply, chuyển luồng channel/thread, click reply để nhảy tới tin gốc, xem ảnh inline + lightbox (kể cả ảnh không đuôi nhờ nhận diện magic bytes), nút `Cập nhật tin mới` chạy `--resume` hai chiều chỉ kéo phần thiếu/mới, và copy Markdown toàn bộ hoặc phần đang lọc để dán vào LLM.
 
 ## Cấu trúc dữ liệu xuất ra
 
@@ -320,7 +320,7 @@ src/
     └── index.ts                  # CLI commands (doctor, guilds, channels, crawl, ui)
 ```
 
-Chạy kiểm tra kiểu và toàn bộ `191` unit tests (chạy hoàn toàn offline, không cần Discord thật):
+Chạy kiểm tra kiểu và toàn bộ `210` unit tests (chạy hoàn toàn offline, không cần Discord thật):
 
 ```bash
 npm run typecheck
