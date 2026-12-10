@@ -26,6 +26,30 @@ import {
 import { compareSnowflakes, maxSnowflake, minSnowflake, resolveTimeBoundary } from './snowflake.ts';
 import { resolveCrawlTarget } from './target.ts';
 
+export type CrawlerProgressPhase = 'resolving' | 'crawling_channel' | 'downloading_media' | 'crawling_threads';
+
+export interface CrawlerProgressUpdate {
+  phase: CrawlerProgressPhase;
+  messageCount: number;
+  threadCount: number;
+  currentThreadName?: string;
+  mediaDownloaded: number;
+  mediaFailed: number;
+  message: string;
+}
+
+export interface CrawlDependencies {
+  onProgress?: (event: CrawlerProgressUpdate) => void;
+  signal?: AbortSignal;
+}
+
+export class CrawlCancelledError extends Error {
+  constructor(message = 'Crawl cancelled.') {
+    super(message);
+    this.name = 'AbortError';
+  }
+}
+
 export interface PaginationWindow {
   after?: string;
   before?: string;
@@ -82,6 +106,7 @@ export async function fetchMessageWindow(
   window: PaginationWindow,
   onBatch: (messages: DiscordRawMessage[]) => Promise<void>,
   countTowardLimit: (message: DiscordRawMessage) => boolean = () => true,
+  signal?: AbortSignal,
 ): Promise<MessageWindowResult> {
   const after = window.after === undefined ? undefined : resolveTimeBoundary(window.after, 'after');
   const before = window.before === undefined ? undefined : resolveTimeBoundary(window.before, 'before');
@@ -112,6 +137,9 @@ export async function fetchMessageWindow(
       params.before = cursor;
     }
 
+    if (signal?.aborted) {
+      throw new CrawlCancelledError();
+    }
     const batch = await client.fetchMessages(channelId, params);
     if (batch.length === 0) {
       exhausted = true;
@@ -328,8 +356,42 @@ function stringRecord(values: ReadonlyMap<string, string>): Record<string, strin
 export async function crawlChannel(
   client: DiscordApiClient,
   options: CrawlOptions,
+  dependencies: CrawlDependencies = {},
 ): Promise<CrawlExportBundle> {
+  const emitProgress = (
+    phase: CrawlerProgressPhase,
+    message: string,
+    counters: { messageCount: number; threadCount: number; mediaDownloaded: number; mediaFailed: number } = {
+      messageCount: 0,
+      threadCount: 0,
+      mediaDownloaded: 0,
+      mediaFailed: 0,
+    },
+    currentThreadName?: string,
+  ): void => {
+    if (dependencies.onProgress === undefined) {
+      return;
+    }
+    const event: CrawlerProgressUpdate = {
+      phase,
+      messageCount: counters.messageCount,
+      threadCount: counters.threadCount,
+      mediaDownloaded: counters.mediaDownloaded,
+      mediaFailed: counters.mediaFailed,
+      message,
+    };
+    if (currentThreadName !== undefined) {
+      event.currentThreadName = currentThreadName;
+    }
+    dependencies.onProgress(event);
+  };
+
+  if (dependencies.signal?.aborted) {
+    throw new CrawlCancelledError();
+  }
+  emitProgress('resolving', 'Resolving crawl target.');
   const target = await resolveCrawlTarget(client, { channel: options.channel, guild: options.guild });
+  emitProgress('resolving', `Resolved crawl target channel "${target.channel.name}".`);
   await mkdir(options.outputDir, { recursive: true });
 
   const checkpoint = options.resume
@@ -425,6 +487,33 @@ export async function crawlChannel(
     });
   };
 
+  const initialMediaCounts = countMedia(
+    state.main.messages,
+    options.includeThreads ? serializedThreads(state.threads) : [],
+  );
+  let progressMediaDownloaded = initialMediaCounts.downloaded;
+  let progressMediaFailed = initialMediaCounts.failed;
+  const emitStateProgress = (
+    phase: CrawlerProgressPhase,
+    message: string,
+    currentThreadName?: string,
+  ): void => {
+    emitProgress(phase, message, {
+      messageCount: state.main.messages.length,
+      threadCount: options.includeThreads ? state.threads.size : 0,
+      mediaDownloaded: progressMediaDownloaded,
+      mediaFailed: progressMediaFailed,
+    }, currentThreadName);
+  };
+
+  const throwIfAborted = async (): Promise<void> => {
+    if (!dependencies.signal?.aborted) {
+      return;
+    }
+    await persistCheckpoint();
+    throw new CrawlCancelledError();
+  };
+
   const processBatch = async (
     batch: readonly DiscordRawMessage[],
     targetState: InternalMessageState,
@@ -449,11 +538,22 @@ export async function crawlChannel(
       userCache,
       messageLookup,
     });
+    const currentThreadName = 'name' in targetState && typeof targetState.name === 'string'
+      ? targetState.name
+      : undefined;
+    emitStateProgress(
+      'downloading_media',
+      `Downloading media for ${fresh.length} messages.`,
+      currentThreadName,
+    );
     await downloadMediaForMessages(normalizedBatch, {
       outputDir: options.outputDir,
       mode: options.media,
       concurrency: options.mediaConcurrency,
     });
+    const batchMediaCounts = countMedia(normalizedBatch, []);
+    progressMediaDownloaded += batchMediaCounts.downloaded;
+    progressMediaFailed += batchMediaCounts.failed;
 
     targetState.messages.push(...normalizedBatch);
     sortMessagesAscending(targetState.messages);
@@ -464,6 +564,11 @@ export async function crawlChannel(
       state.newestMessageId = maxSnowflake(ids);
     }
     await persistCheckpoint();
+    emitStateProgress(
+      isMainChannel ? 'crawling_channel' : 'crawling_threads',
+      `Processed ${fresh.length} messages.`,
+      currentThreadName,
+    );
     return fresh.length;
   };
 
@@ -474,19 +579,27 @@ export async function crawlChannel(
     window: PaginationWindow,
   ): Promise<WindowRunResult> => {
     let freshCount = 0;
-    const result = await fetchMessageWindow(
-      client,
-      channelId,
-      window,
-      async (batch) => {
-        freshCount += await processBatch(batch, targetState, isMainChannel);
-      },
-      (message) => !targetState.seen.has(message.id),
-    );
-    return {
-      freshCount,
-      exhausted: result.exhausted,
-    };
+    try {
+      const result = await fetchMessageWindow(
+        client,
+        channelId,
+        window,
+        async (batch) => {
+          freshCount += await processBatch(batch, targetState, isMainChannel);
+        },
+        (message) => !targetState.seen.has(message.id),
+        dependencies.signal,
+      );
+      return {
+        freshCount,
+        exhausted: result.exhausted,
+      };
+    } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') {
+        await persistCheckpoint();
+      }
+      throw error;
+    }
   };
 
   const totalLimit = normalizeLimit(options.limit);
@@ -507,6 +620,7 @@ export async function crawlChannel(
     }
   };
 
+  emitStateProgress('crawling_channel', 'Crawling channel messages.');
   if (checkpoint !== undefined && options.after === undefined && options.before === undefined) {
     if (state.newestMessageId !== undefined) {
       await consumeMainWindow({ after: state.newestMessageId });
@@ -528,6 +642,8 @@ export async function crawlChannel(
     }
     await consumeMainWindow(initialWindow);
   }
+
+  emitStateProgress('crawling_channel', 'Finished crawling channel messages.');
 
   const discoveredThreads = new Map<string, { thread: DiscordThread; parentMessageId?: string }>();
   const addThread = (thread: DiscordThread, parentMessageId?: string): void => {
@@ -602,6 +718,8 @@ export async function crawlChannel(
     }
 
     for (const threadState of state.threads.values()) {
+      await throwIfAborted();
+      emitStateProgress('crawling_threads', `Crawling thread "${threadState.name}".`, threadState.name);
       const existingThreadInRange = countExistingWithinRange(threadState.messages, options.after, options.before);
       let remainingThreadLimit = totalLimit === undefined
         ? undefined
@@ -637,6 +755,7 @@ export async function crawlChannel(
             completedThreadIds.delete(threadState.id);
           }
         }
+        emitStateProgress('crawling_threads', `Finished thread "${threadState.name}".`, threadState.name);
         continue;
       }
 
@@ -657,8 +776,11 @@ export async function crawlChannel(
         completedThreadIds.add(threadState.id);
         await persistCheckpoint();
       }
+      emitStateProgress('crawling_threads', `Finished thread "${threadState.name}".`, threadState.name);
     }
   }
+
+  await throwIfAborted();
 
   const allThreadStates = [...state.threads.values()];
   const allNormalized = [

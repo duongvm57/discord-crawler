@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { spawn } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { resolve as resolvePath } from 'node:path';
 import { Command, CommanderError, InvalidArgumentError } from 'commander';
@@ -19,11 +21,15 @@ import { crawlChannel } from '../crawl/crawler.ts';
 import { resolveGuildTarget } from '../crawl/target.ts';
 import { writeJsonExport } from '../export/json.ts';
 import { writeMarkdownExport } from '../export/markdown.ts';
+import { startUiServer as startLocalUiServer } from '../ui/index.ts';
+import type { UiServerHandle, UiServerOptions } from '../ui/types.ts';
 
 export interface CliDependencies {
   createClient?: (options?: CreateClientOptions) => Promise<DiscordApiClient>;
   runDoctor?: (options?: DoctorOptions) => Promise<DoctorReport>;
-  crawlChannel?: (client: DiscordApiClient, options: CrawlOptions) => Promise<Awaited<ReturnType<typeof crawlChannel>>>;
+  crawlChannel?: typeof crawlChannel;
+  startUiServer?: (options?: UiServerOptions) => Promise<UiServerHandle>;
+  openBrowser?: (url: string) => Promise<void> | void;
   stdout?: (text: string) => void;
   stderr?: (text: string) => void;
 }
@@ -189,6 +195,74 @@ function errorMessage(error: unknown): string {
     return `${code}${error.message}`;
   }
   return String(error);
+}
+
+function runningInsideWsl(): boolean {
+  if (process.env.WSL_DISTRO_NAME !== undefined || process.env.WSL_INTEROP !== undefined) {
+    return true;
+  }
+  if (process.platform !== 'linux') {
+    return false;
+  }
+  try {
+    return /microsoft|wsl/i.test(readFileSync('/proc/version', 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+function browserLaunchCommand(url: string): { command: string; args: string[] } {
+  if (process.platform === 'win32') {
+    return { command: 'cmd.exe', args: ['/c', 'start', '""', url] };
+  }
+  if (process.platform === 'darwin') {
+    return { command: 'open', args: [url] };
+  }
+  if (runningInsideWsl()) {
+    return {
+      command: 'powershell.exe',
+      args: ['-NoProfile', '-Command', `Start-Process '${url.replace(/'/g, "''")}'`],
+    };
+  }
+  return { command: 'xdg-open', args: [url] };
+}
+
+export function openBrowser(url: string): Promise<void> {
+  const target = browserLaunchCommand(url);
+  return new Promise((resolveOpen, rejectOpen) => {
+    const child = spawn(target.command, target.args, {
+      detached: true,
+      stdio: 'ignore',
+    });
+    child.once('error', rejectOpen);
+    child.once('spawn', () => {
+      child.unref();
+      resolveOpen();
+    });
+  });
+}
+
+function registerUiShutdown(handle: UiServerHandle): void {
+  const closeServer = handle.close.bind(handle);
+  let closing = false;
+  const closeWithCleanup = async (): Promise<void> => {
+    if (closing) {
+      return;
+    }
+    closing = true;
+    process.off('SIGINT', onSigint);
+    process.off('SIGTERM', onSigterm);
+    await closeServer();
+  };
+  const onSigint = (): void => {
+    void closeWithCleanup();
+  };
+  const onSigterm = (): void => {
+    void closeWithCleanup();
+  };
+  process.once('SIGINT', onSigint);
+  process.once('SIGTERM', onSigterm);
+  handle.close = closeWithCleanup;
 }
 
 export function createProgram(dependencies: CliDependencies = {}): Command {
@@ -369,6 +443,51 @@ export function createProgram(dependencies: CliDependencies = {}): Command {
         }
       } finally {
         await client.close();
+      }
+    });
+
+  program
+    .command('ui')
+    .description('Run the local browser UI backed by the Discord crawler API')
+    .option('--port <port>', 'UI port', portNumber, 41830)
+    .option('--out-root <dir>', 'export root directory', './output')
+    .option('--cdp-host <host>', 'CDP host')
+    .option('--cdp-port <port>', 'CDP port', portNumber)
+    .option('--no-open', 'do not open the UI in a browser')
+    .action(async (options: {
+      port: number;
+      outRoot: string;
+      cdpHost?: string;
+      cdpPort?: number;
+      open?: boolean;
+    }) => {
+      const startUiServer = dependencies.startUiServer ?? startLocalUiServer;
+      const serverOptions: UiServerOptions = {
+        port: options.port,
+        outRoot: options.outRoot,
+      };
+      if (options.cdpHost !== undefined) {
+        serverOptions.cdpHost = options.cdpHost;
+      }
+      if (options.cdpPort !== undefined) {
+        serverOptions.cdpPort = options.cdpPort;
+      }
+      if (dependencies.createClient !== undefined) {
+        serverOptions.createClient = dependencies.createClient;
+      }
+      if (dependencies.runDoctor !== undefined) {
+        serverOptions.runDoctor = dependencies.runDoctor;
+      }
+      if (dependencies.crawlChannel !== undefined) {
+        serverOptions.crawlChannel = dependencies.crawlChannel;
+      }
+
+      const handle = await startUiServer(serverOptions);
+      registerUiShutdown(handle);
+      writeLine(`Discord Crawler UI listening at ${handle.url}`);
+      if (options.open !== false) {
+        const opener = dependencies.openBrowser ?? openBrowser;
+        await Promise.resolve(opener(handle.url)).catch(() => undefined);
       }
     });
 

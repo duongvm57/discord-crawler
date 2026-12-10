@@ -801,3 +801,89 @@ test('resume with mixed after-before window and increased limit continues backwa
   assert.equal(second.fetchCalls[0]?.params?.before, snowflake(4));
   assert.equal(second.fetchCalls[0]?.params?.after, undefined);
 });
+
+test('crawler emits resolving, channel, media, and thread progress updates', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const thread: DiscordThread = {
+    id: '100000000000000101',
+    name: 'progress-thread',
+    type: 11,
+    parentId: channel.id,
+  };
+  const parent = rawMessage(1, {
+    thread: {
+      id: thread.id,
+      name: thread.name,
+      type: thread.type,
+      parent_id: channel.id,
+    },
+  });
+  const reply = {
+    ...rawMessage(2),
+    id: snowflake(51),
+    channel_id: thread.id,
+    content: 'thread reply',
+  };
+  const { client } = mockClient({
+    messagesByChannel: {
+      [channel.id]: [parent],
+      [thread.id]: [reply],
+    },
+    activeThreads: [thread],
+  });
+  const events: Array<{
+    phase: string;
+    messageCount: number;
+    threadCount: number;
+    currentThreadName?: string;
+    message: string;
+  }> = [];
+
+  const bundle = await crawlChannel(client, crawlOptions(outputDir, { includeThreads: true }), {
+    onProgress: (event) => {
+      events.push(event);
+    },
+  });
+
+  assert.equal(bundle.messageCount, 1);
+  assert.equal(bundle.threads.length, 1);
+  assert.equal(events[0]?.phase, 'resolving');
+  assert.equal(events[0]?.messageCount, 0);
+  assert.equal(events.some((event) => event.phase === 'downloading_media'), true);
+  assert.equal(events.some((event) => event.phase === 'crawling_channel' && event.messageCount === 1), true);
+  const threadEvents = events.filter((event) => event.phase === 'crawling_threads');
+  assert.equal(threadEvents.some((event) => event.currentThreadName === thread.name && event.message.startsWith('Crawling thread')), true);
+  assert.equal(threadEvents.some((event) => event.currentThreadName === thread.name && event.message.startsWith('Finished thread')), true);
+  assert.equal(threadEvents.at(-1)?.threadCount, 1);
+});
+
+test('aborting a crawl stops before the next batch and preserves a resumable checkpoint', async (t) => {
+  const outputDir = await tempDirectory();
+  t.after(async () => rm(outputDir, { recursive: true, force: true }));
+  const messages = Array.from({ length: 105 }, (_, index) => rawMessage(index + 1));
+  const first = mockClient({ messagesByChannel: { [channel.id]: messages } });
+  const controller = new AbortController();
+
+  await assert.rejects(
+    crawlChannel(first.client, crawlOptions(outputDir), {
+      signal: controller.signal,
+      onProgress: (event) => {
+        if (event.phase === 'crawling_channel' && event.messageCount === 100) {
+          controller.abort();
+        }
+      },
+    }),
+    (error) => error instanceof Error && error.name === 'AbortError',
+  );
+
+  const checkpoint = JSON.parse(await readFile(path.join(outputDir, '.checkpoint.json'), 'utf8')) as {
+    messages?: Array<{ id: string }>;
+  };
+  assert.equal(checkpoint.messages?.length, 100);
+
+  const second = mockClient({ messagesByChannel: { [channel.id]: messages } });
+  const resumed = await crawlChannel(second.client, crawlOptions(outputDir, { resume: true }));
+  assert.equal(resumed.messageCount, 105);
+  assert.equal(new Set(resumed.messages.map((message) => message.id)).size, 105);
+});
