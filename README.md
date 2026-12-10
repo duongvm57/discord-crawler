@@ -97,6 +97,14 @@ npm link
      --out ./output/general
    ```
 
+4. Hoặc mở **Local Web UI** trên trình duyệt để chọn server/channel bằng giao diện, xem tiến độ crawl realtime, đọc hội thoại, phóng to ảnh và copy nhanh cho LLM:
+
+   ```bash
+   node src/cli/index.ts ui
+   ```
+
+   Server lắng nghe tại `http://127.0.0.1:41830` và tự mở trình duyệt mặc định (truyền `--no-open` nếu chỉ muốn in URL).
+
 ### Một số tình huống thường dùng
 
 Crawl nhanh 50 tin gần nhất (không quét threads):
@@ -202,6 +210,23 @@ Crawl tin nhắn, tải media theo từng batch, lưu checkpoint và xuất Mark
 | `--cdp-port <port>` | `41829` | Cổng CDP. |
 | `--restart-discord` | `false` | Khởi động lại Discord kèm cổng debug trước khi crawl. |
 
+### `ui`
+
+Khởi chạy Local Web UI (bind cứng `127.0.0.1`) gồm bảng điều khiển crawl realtime (SSE) và trình xem hội thoại/ảnh/threads cho các bản đã xuất.
+
+| Flag | Mặc định | Mô tả |
+| --- | --- | --- |
+| `--port <port>` | `41830` | Cổng HTTP của Web UI trên `127.0.0.1`. |
+| `--out-root <dir>` | `./output` | Thư mục gốc chứa các bản export để đọc và lưu mới. |
+| `--cdp-host <host>` | Tự dò | Host CDP tường minh. |
+| `--cdp-port <port>` | `41829` | Cổng CDP của Discord Desktop. |
+| `--no-open` | `false` | Không tự mở trình duyệt khi khởi động server. |
+
+Tính năng chính trên Web UI:
+- Kiểm tra trạng thái CDP live và nút khởi động lại Discord có hộp thoại xác nhận (`POST /api/doctor/restart` kèm `{ confirm: true }`).
+- Chọn Guild/DM và tìm nhanh channel, đặt filter (`--limit`, `--after`, `--before`, `--media`, `--resume`, threads), xem tiến độ crawl realtime qua SSE và hủy job an toàn (vẫn giữ checkpoint).
+- Duyệt các thư mục trong `--out-root`, tìm kiếm từ khóa, lọc theo tác giả/ảnh/reply, chuyển luồng channel/thread, click reply để nhảy tới tin gốc, xem ảnh inline + lightbox (kể cả ảnh không đuôi nhờ nhận diện magic bytes), copy Markdown toàn bộ hoặc phần đang lọc để dán vào LLM.
+
 ## Cấu trúc dữ liệu xuất ra
 
 ```text
@@ -258,6 +283,7 @@ Báo cáo tuần này ở ảnh dưới.
 - Công cụ không ghi credentials ra ổ đĩa, `stdout`, `stderr`, `DoctorReport`, `.checkpoint.json`, `messages.json` hay `messages.md`.
 - Mọi thông báo lỗi, stack trace và `cause` lồng nhau đều đi qua bộ lọc `redactSensitiveText` trong `src/shared/errors.ts` (xử lý inline headers, JSON lồng nhiều lớp, chuỗi bị cắt ngang và token Discord).
 - `executeApi` chặn cứng mọi HTTP method khác `GET`.
+- Web UI chỉ bind `127.0.0.1`, kiểm tra `Host` và `Origin` trên mọi `POST` route để chống CSRF/DNS rebinding, gắn `X-Content-Type-Options: nosniff` và `Content-Security-Policy: sandbox` cho SVG/file không phải ảnh raster, chặn path traversal và symlink thoát ra ngoài `outRoot`, đồng thời frontend chỉ dựng DOM qua `textContent` (không dùng `innerHTML`).
 
 ## Cấu trúc mã nguồn và kiểm thử
 
@@ -283,11 +309,18 @@ src/
 ├── export/
 │   ├── markdown.ts               # Xuất Markdown an toàn (escape metadata, link tương đối)
 │   └── json.ts                   # Xuất JSON CrawlExportBundle
+├── ui/
+│   ├── server.ts                 # HTTP/SSE server loopback 127.0.0.1 kèm CSRF/Origin guard
+│   ├── crawl-manager.ts          # Quản lý crawl job realtime, cancel và cleanup lifecycle
+│   ├── exports-store.ts          # Đọc exports, chặn traversal/symlink, sniff magic bytes
+│   ├── types.ts                  # Contract types cho UI API và SSE
+│   ├── index.ts                  # Entrypoint startUiServer
+│   └── public/                   # SPA không cần build (index.html, styles.css, app.js, viewer-helpers.js)
 └── cli/
-    └── index.ts                  # CLI commands (doctor, guilds, channels, crawl)
+    └── index.ts                  # CLI commands (doctor, guilds, channels, crawl, ui)
 ```
 
-Chạy kiểm tra kiểu và toàn bộ `143` unit tests (chạy hoàn toàn offline, không cần Discord thật):
+Chạy kiểm tra kiểu và toàn bộ `186` unit tests (chạy hoàn toàn offline, không cần Discord thật):
 
 ```bash
 npm run typecheck
